@@ -1,0 +1,176 @@
+package com.example.data.repository
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import com.example.data.local.ConversationEntity
+import com.example.data.local.EchoVaultDao
+import com.example.data.local.MediaAssetEntity
+import com.example.data.local.MessageWithRevisions
+import com.example.data.local.MonitoredAppEntity
+import com.example.data.local.WatchedFolderEntity
+import com.example.data.prefs.VaultPreferences
+import com.example.data.prefs.VaultSettings
+import com.example.data.storage.VaultFileManager
+import com.example.data.storage.VaultStorageStats
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+class VaultRepository(
+    private val context: Context,
+    private val dao: EchoVaultDao,
+    val preferences: VaultPreferences,
+    val fileManager: VaultFileManager
+) {
+    companion object {
+        val DEFAULT_MESSAGING_PACKAGES: Set<String> = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.thoughtcrime.securesms",
+            "com.google.android.apps.messaging",
+            "com.samsung.android.messaging",
+            "com.instagram.android",
+            "com.facebook.orca",
+            "com.discord",
+            "com.snapchat.android",
+            "com.viber.voip",
+            "com.Slack",
+            "com.microsoft.teams",
+            "com.twitter.android",
+            "jp.naver.line.android",
+            "com.tencent.mm"
+        )
+    }
+
+    val conversations: Flow<List<ConversationEntity>> = dao.observeConversations()
+    val allMedia: Flow<List<MediaAssetEntity>> = dao.observeAllMedia()
+    val monitoredApps: Flow<List<MonitoredAppEntity>> = dao.observeMonitoredApps()
+    val watchedFolders: Flow<List<WatchedFolderEntity>> = dao.observeWatchedFolders()
+    val settings: Flow<VaultSettings> = preferences.settingsFlow
+    val totalMessageCount: Flow<Int> = dao.observeTotalMessageCount()
+    val totalDeletedCount: Flow<Int> = dao.observeTotalDeletedCount()
+    val totalEditedCount: Flow<Int> = dao.observeTotalEditedCount()
+
+    fun observeConversation(conversationId: Long): Flow<ConversationEntity?> =
+        dao.observeConversation(conversationId)
+
+    fun observeMessagesWithRevisions(conversationId: Long): Flow<List<MessageWithRevisions>> =
+        dao.observeMessagesWithRevisions(conversationId)
+
+    fun observeMatchingConversationIds(query: String): Flow<List<Long>> =
+        dao.observeMatchingConversationIds(query)
+
+    suspend fun syncInstalledApps() = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(launcherIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(launcherIntent, 0)
+        }
+
+        val myPkg = context.packageName
+        val discovered = resolved
+            .mapNotNull { info ->
+                val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
+                if (pkg == myPkg) return@mapNotNull null
+                val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                val isMessaging = pkg in DEFAULT_MESSAGING_PACKAGES
+                MonitoredAppEntity(
+                    packageName = pkg,
+                    appLabel = label,
+                    isMessagingDefault = isMessaging,
+                    isEnabled = isMessaging,
+                    capturedCount = 0
+                )
+            }
+            .distinctBy { it.packageName }
+
+        if (discovered.isNotEmpty()) {
+            dao.insertMonitoredApps(discovered)
+            discovered.forEach { app ->
+                dao.updateAppLabel(app.packageName, app.appLabel)
+            }
+        }
+    }
+
+    suspend fun setAppEnabled(packageName: String, enabled: Boolean) {
+        dao.setAppEnabled(packageName, enabled)
+    }
+
+    suspend fun toggleConversationPinned(conversationId: Long, currentlyPinned: Boolean) {
+        dao.setConversationPinned(conversationId, !currentlyPinned)
+    }
+
+    suspend fun deleteConversation(conversationId: Long) = withContext(Dispatchers.IO) {
+        val previewPaths = dao.getPreviewPathsForConversation(conversationId)
+        dao.deleteConversationById(conversationId)
+        previewPaths.forEach { fileManager.deleteFileQuietly(it) }
+        pruneUnusedAvatars()
+    }
+
+    suspend fun deleteMediaAsset(id: Long) = withContext(Dispatchers.IO) {
+        val asset = dao.getMediaAssetById(id) ?: return@withContext
+        dao.deleteMediaAssetById(id)
+        fileManager.deleteFileQuietly(asset.vaultFilePath)
+    }
+
+    suspend fun clearMediaCache(source: String): Int = withContext(Dispatchers.IO) {
+        val paths = dao.getMediaPathsBySource(source)
+        val deletedRows = dao.deleteMediaBySource(source)
+        paths.forEach { fileManager.deleteFileQuietly(it) }
+        deletedRows
+    }
+
+    suspend fun addWatchedFolder(treeUri: String, displayName: String) {
+        dao.upsertWatchedFolder(
+            WatchedFolderEntity(
+                treeUri = treeUri,
+                displayName = displayName,
+                lastScannedAt = 0L,
+                filesBackedUpCount = 0,
+                isEnabled = true
+            )
+        )
+    }
+
+    suspend fun setWatchedFolderEnabled(treeUri: String, enabled: Boolean) {
+        dao.setWatchedFolderEnabled(treeUri, enabled)
+    }
+
+    suspend fun removeWatchedFolder(treeUri: String) {
+        dao.deleteWatchedFolder(treeUri)
+    }
+
+    suspend fun runCleanupNow(): Int = withContext(Dispatchers.IO) {
+        val prefs = preferences.getSettings()
+        if (prefs.retentionDays == VaultSettings.RETENTION_FOREVER || prefs.retentionDays <= 0) {
+            preferences.recordLastCleanupAt(System.currentTimeMillis())
+            return@withContext 0
+        }
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(prefs.retentionDays.toLong())
+        val expiredPreviews = dao.getExpiredPreviewPaths(cutoff)
+        val expiredMedia = dao.getExpiredMediaPaths(cutoff)
+        val deletedMsgs = dao.deleteExpiredMessages(cutoff)
+        val deletedMedia = dao.deleteExpiredMediaAssets(cutoff)
+        dao.deleteEmptyConversations()
+
+        (expiredPreviews + expiredMedia).forEach { fileManager.deleteFileQuietly(it) }
+        pruneUnusedAvatars()
+        preferences.recordLastCleanupAt(System.currentTimeMillis())
+        deletedMsgs + deletedMedia
+    }
+
+    suspend fun computeStorageStats(): VaultStorageStats = fileManager.computeStorageStats()
+
+    private suspend fun pruneUnusedAvatars() {
+        val referenced = (dao.getAllReferencedConversationAvatars() + dao.getAllReferencedSenderAvatars()).toSet()
+        fileManager.pruneUnreferencedAvatars(referenced)
+    }
+}

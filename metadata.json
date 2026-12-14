@@ -1,0 +1,6 @@
+{
+  "name": "EchoVault",
+  "description": "Private AMOLED Android archive for deleted and edited messages, deduplicated group notifications, preview images, and SAF media backups.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

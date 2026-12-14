@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="vault_previews" path="previews/" />
+    <files-path name="vault_avatars" path="avatars/" />
+    <files-path name="vault_media" path="media_vault/" />
+</paths>
