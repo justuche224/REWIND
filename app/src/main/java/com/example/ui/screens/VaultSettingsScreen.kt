@@ -66,6 +66,7 @@ import com.example.data.storage.VaultStorageStats
 import com.example.ui.components.IgnoredChatsDialog
 import com.example.ui.components.ListenerStatusPill
 import com.example.ui.components.OneUiGroupCard
+import com.example.ui.components.SafFolderPathHelper
 import com.example.ui.components.SectionLabel
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VaultFormatters
@@ -250,7 +251,9 @@ fun VaultSettingsScreen(
                     subtitle = if (watchedFolders.isEmpty()) {
                         "None connected yet — tap for a step-by-step folder guide"
                     } else {
-                        val names = watchedFolders.joinToString(", ") { it.displayName }
+                        val names = watchedFolders.joinToString(", ") {
+                            SafFolderPathHelper.formatFriendlyFolderName(it.treeUri, it.displayName)
+                        }
                         "$enabledCount active ($names) • Tap to manage or add"
                     },
                     tag = "settings_add_folder_button",

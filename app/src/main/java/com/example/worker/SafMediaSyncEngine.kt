@@ -8,6 +8,7 @@ import com.example.data.local.MediaAssetEntity
 import com.example.data.prefs.SafScanRules
 import com.example.data.prefs.VaultPreferences
 import com.example.data.storage.VaultFileManager
+import com.example.ui.components.SafFolderPathHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -39,27 +40,62 @@ private data class SafFileCandidate(
     val name: String,
     val mimeType: String,
     val lastModified: Long,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val labelFolderName: String
 )
 
 /**
- * Pure, testable SAF filtering and WhatsApp weekly subfolder selection helpers.
+ * Pure, testable SAF filtering, targeted WhatsApp allowlist, and weekly subfolder helpers.
  */
 object SafSyncLogic {
     private val SUPPORTED_MIME_PREFIXES = listOf("image/", "video/", "audio/")
     private val SUPPORTED_DOC_MIMES = setOf("application/pdf")
     private val WEEKLY_FOLDER_REGEX = Regex("^(\\d{4})(\\d{2})$")
+
     private val IGNORED_SUBFOLDER_NAMES = setOf(
         "thumbnails",
         ".thumbnails",
         "cache",
         "stickers",
+        "wallpaper",
+        "wallpapers",
+        "databases",
+        "backups",
         "whatsapp stickers",
+        "whatsapp sticker packs",
+        "whatsapp branded stickers",
+        "whatsapp profile photos",
         "whatsapp business stickers",
-        ".statuses"
+        "whatsapp business sticker packs",
+        "whatsapp business branded stickers",
+        "whatsapp business profile photos",
+        ".statuses",
+        ".shared",
+        ".links",
+        ".trash"
     )
-    private val SENT_SUBFOLDER_NAMES = setOf("sent", "private")
+
+    // Only skip outgoing Sent folders — incoming Private folders are ALWAYS included!
+    private val SENT_SUBFOLDER_NAMES = setOf("sent")
     private val TEMP_FILE_EXTENSIONS = setOf("tmp", "temp", "part", "partial", "crdownload", "download", "pending")
+
+    // Strict 6-folder chat-media allowlist when scanning top-level WhatsApp/Media or WhatsApp Business/Media
+    private val WHATSAPP_IMAGE_FOLDERS = setOf("whatsapp images", "whatsapp business images")
+    private val WHATSAPP_VIDEO_FOLDERS = setOf(
+        "whatsapp video",
+        "whatsapp business video",
+        "whatsapp video notes",
+        "whatsapp business video notes"
+    )
+    private val WHATSAPP_AUDIO_FOLDERS = setOf(
+        "whatsapp voice notes",
+        "whatsapp business voice notes",
+        "whatsapp audio",
+        "whatsapp business audio"
+    )
+    private val WHATSAPP_DOC_FOLDERS = setOf("whatsapp documents", "whatsapp business documents")
+    private val WHATSAPP_ALL_CHAT_MEDIA_FOLDERS =
+        WHATSAPP_IMAGE_FOLDERS + WHATSAPP_VIDEO_FOLDERS + WHATSAPP_AUDIO_FOLDERS + WHATSAPP_DOC_FOLDERS
 
     const val WEEKLY_FOLDERS_INCREMENTAL_ALWAYS_KEEP = 2
     const val WEEKLY_FOLDERS_INITIAL_SCAN_LIMIT = 8
@@ -142,7 +178,7 @@ object SafSyncLogic {
     }
 
     /**
-     * Recognizes WhatsApp Voice Notes weekly folders formatted as YYYYWW (e.g., 202643..202650).
+     * Recognizes WhatsApp Voice Notes / Video Notes weekly folders formatted as YYYYWW (e.g. 202643..202650).
      */
     fun isWeeklySubfolderName(name: String): Boolean {
         val match = WEEKLY_FOLDER_REGEX.matchEntire(name.trim()) ?: return false
@@ -161,14 +197,72 @@ object SafSyncLogic {
     }
 
     /**
-     * Orders and prunes subdirectories so WhatsApp Voice Notes' dozens/hundreds of weekly YYYYWW
-     * folders are scanned newest-first without getting stuck on years-old folders.
+     * Detects if a directory's children represent a WhatsApp/Media container (containing folders like
+     * WhatsApp Images, WhatsApp Video, WhatsApp Voice Notes, etc.) so we apply the strict 6-folder allowlist.
+     */
+    fun isWhatsAppMediaContainer(parentDocId: String, childDirs: List<SafSubDirEntry>): Boolean {
+        val normalizedId = parentDocId.lowercase().trimEnd('/')
+        if (normalizedId.endsWith("/whatsapp/media") || normalizedId.endsWith("/whatsapp business/media")) {
+            return true
+        }
+        val matchCount = childDirs.count { it.name.trim().lowercase() in WHATSAPP_ALL_CHAT_MEDIA_FOLDERS }
+        return matchCount >= 2
+    }
+
+    /**
+     * Detects if a directory is one level above Media (e.g., com.whatsapp/WhatsApp or WhatsApp Business)
+     * so we step cleanly into Media and ignore Backups/Databases.
+     */
+    fun isWhatsAppAppRootContainer(parentDocId: String, childDirs: List<SafSubDirEntry>): Boolean {
+        val normalizedId = parentDocId.lowercase().trimEnd('/')
+        val hasMediaChild = childDirs.any { it.name.trim().equals("media", ignoreCase = true) }
+        if (!hasMediaChild) return false
+        return normalizedId.endsWith("/whatsapp") ||
+            normalizedId.endsWith("/whatsapp business") ||
+            normalizedId.endsWith("primary:whatsapp") ||
+            normalizedId.endsWith("primary:whatsapp business") ||
+            childDirs.any { it.name.trim().equals("databases", ignoreCase = true) }
+    }
+
+    private fun isAllowedWhatsAppChatFolder(folderName: String, rules: SafScanRules): Boolean {
+        val lower = folderName.trim().lowercase()
+        return when (lower) {
+            in WHATSAPP_IMAGE_FOLDERS -> rules.includeImages
+            in WHATSAPP_VIDEO_FOLDERS -> rules.includeVideos
+            in WHATSAPP_AUDIO_FOLDERS -> rules.includeAudio
+            in WHATSAPP_DOC_FOLDERS -> rules.includeDocuments
+            else -> false
+        }
+    }
+
+    /**
+     * Orders and prunes subdirectories so:
+     * 1. Top-level WhatsApp/Media roots ONLY scan the 6 real chat folders (pruned by enabled Type Limits)
+     *    and never open Stickers, Profile Photos, WallPaper, GIFs, or AI Media.
+     * 2. Top-level WhatsApp roots step cleanly into Media and skip Databases/Backups.
+     * 3. Incoming Private/ subfolders are ALWAYS included while outgoing Sent/ is skipped if enabled.
+     * 4. Weekly YYYYWW voice-note folders are scanned newest-first without stalling on old weeks.
      */
     fun selectSubfoldersToScan(
         subDirs: List<SafSubDirEntry>,
         minModifiedCutoff: Long,
-        rules: SafScanRules
+        rules: SafScanRules,
+        parentDocId: String = ""
     ): List<SafSubDirEntry> {
+        if (subDirs.isEmpty()) return emptyList()
+
+        // Case 1: User picked WhatsApp app root (one level above Media) -> only enter Media
+        if (isWhatsAppAppRootContainer(parentDocId, subDirs)) {
+            return subDirs.filter { it.name.trim().equals("media", ignoreCase = true) }
+        }
+
+        // Case 2: User picked WhatsApp/Media (or WA Business/Media) -> strict 6-folder allowlist + type pruning
+        if (isWhatsAppMediaContainer(parentDocId, subDirs)) {
+            return subDirs
+                .filter { isAllowedWhatsAppChatFolder(it.name, rules) }
+                .sortedByDescending { it.lastModified }
+        }
+
         val eligible = subDirs.filterNot { shouldSkipSubfolder(it.name, rules) }
         if (eligible.isEmpty()) return emptyList()
 
@@ -182,22 +276,19 @@ object SafSyncLogic {
                     .thenByDescending { it.lastModified }
             )
             if (minModifiedCutoff > 0L) {
-                // On incremental scans, ALWAYS inspect the 2 newest weekly folders (handles week rollover
-                // and filesystems that don't bump directory mtime reliably), plus any older week modified recently.
                 val alwaysInclude = newestFirst.take(WEEKLY_FOLDERS_INCREMENTAL_ALWAYS_KEEP)
                 val recentlyTouched = newestFirst
                     .drop(WEEKLY_FOLDERS_INCREMENTAL_ALWAYS_KEEP)
                     .filter { it.lastModified <= 0L || it.lastModified >= minModifiedCutoff }
                 alwaysInclude + recentlyTouched
             } else {
-                // On initial scan, prioritize the most recent weekly folders first so recent voice notes
-                // are immediately backed up instead of stalling on years-old archives.
                 newestFirst.take(WEEKLY_FOLDERS_INITIAL_SCAN_LIMIT)
             }
         } else {
             emptyList()
         }
 
+        // Prioritize incoming Private/ subfolders alongside newest regular folders
         val sortedRegular = regular.sortedByDescending { it.lastModified }
         return selectedWeekly + sortedRegular
     }
@@ -212,7 +303,8 @@ class SafMediaSyncEngine(
     companion object {
         private val syncMutex = Mutex()
 
-        private const val MAX_SCAN_DEPTH = 2
+        // Depth 3 covers WhatsApp -> Media -> WhatsApp Images -> Private and WhatsApp -> Media -> Voice Notes -> 202650
+        private const val MAX_SCAN_DEPTH = 3
         private const val MAX_METADATA_ENTRIES_PER_FOLDER = 10_000
         private const val INCREMENTAL_OVERLAP_MS = 120_000L
         private const val FRESH_FILE_STABILITY_WINDOW_MS = 2_500L
@@ -244,6 +336,10 @@ class SafMediaSyncEngine(
                 val treeUri = runCatching { Uri.parse(folder.treeUri) }.getOrNull() ?: continue
                 val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
                     ?: continue
+                val friendlyRootLabel = SafFolderPathHelper.formatFriendlyFolderName(
+                    treeUriString = folder.treeUri,
+                    fallbackName = folder.displayName
+                )
 
                 val scanStartedAt = System.currentTimeMillis()
                 val minModifiedCutoff = if (folder.lastScannedAt > INCREMENTAL_OVERLAP_MS) {
@@ -257,6 +353,7 @@ class SafMediaSyncEngine(
                 val rootReadable = collectFilesViaCursor(
                     treeUri = treeUri,
                     parentDocId = rootDocId,
+                    currentFolderLabel = friendlyRootLabel,
                     depth = 0,
                     minModifiedCutoff = minModifiedCutoff,
                     rules = rules,
@@ -305,7 +402,7 @@ class SafMediaSyncEngine(
                             sizeBytes = copied.second,
                             conversationId = null,
                             appName = null,
-                            folderName = folder.displayName,
+                            folderName = doc.labelFolderName,
                             capturedAt = doc.lastModified.takeIf { it > 0L } ?: System.currentTimeMillis()
                         )
                     )
@@ -333,6 +430,7 @@ class SafMediaSyncEngine(
     private fun collectFilesViaCursor(
         treeUri: Uri,
         parentDocId: String,
+        currentFolderLabel: String,
         depth: Int,
         minModifiedCutoff: Long,
         rules: SafScanRules,
@@ -388,7 +486,8 @@ class SafMediaSyncEngine(
                                     name = name.ifBlank { "media_file" },
                                     mimeType = mime,
                                     lastModified = lastModified,
-                                    sizeBytes = sizeBytes
+                                    sizeBytes = sizeBytes,
+                                    labelFolderName = currentFolderLabel
                                 )
                             )
                         }
@@ -411,7 +510,8 @@ class SafMediaSyncEngine(
         val orderedSubDirs = SafSyncLogic.selectSubfoldersToScan(
             subDirs = rawSubDirs,
             minModifiedCutoff = minModifiedCutoff,
-            rules = rules
+            rules = rules,
+            parentDocId = parentDocId
         )
         val hasWeeklyFolders = orderedSubDirs.any { SafSyncLogic.isWeeklySubfolderName(it.name) }
 
@@ -421,9 +521,23 @@ class SafMediaSyncEngine(
             // enough newest voice notes from the latest weeks.
             if (hasWeeklyFolders && minModifiedCutoff == 0L && out.size >= softCandidateCap) break
 
+            val nextLabel = when {
+                SafSyncLogic.isWeeklySubfolderName(childDir.name) -> currentFolderLabel
+                childDir.name.equals("private", ignoreCase = true) -> {
+                    if (currentFolderLabel.endsWith("Private", ignoreCase = true)) {
+                        currentFolderLabel
+                    } else {
+                        "$currentFolderLabel › Private"
+                    }
+                }
+                childDir.name.equals("media", ignoreCase = true) -> currentFolderLabel
+                else -> SafFolderPathHelper.formatFriendlySubfolderName(childDir.name, currentFolderLabel)
+            }
+
             collectFilesViaCursor(
                 treeUri = treeUri,
                 parentDocId = childDir.docId,
+                currentFolderLabel = nextLabel,
                 depth = depth + 1,
                 minModifiedCutoff = minModifiedCutoff,
                 rules = rules,

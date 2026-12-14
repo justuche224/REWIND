@@ -1,6 +1,10 @@
 package com.example
 
+import com.example.data.local.WatchedFolderEntity
 import com.example.data.prefs.SafScanRules
+import com.example.ui.components.PresetCoverageState
+import com.example.ui.components.SafFolderPathHelper
+import com.example.ui.components.SocialMediaFolderCatalog
 import com.example.worker.SafFilterDecision
 import com.example.worker.SafSubDirEntry
 import com.example.worker.SafSyncLogic
@@ -136,6 +140,176 @@ class SafSyncLogicUnitTest {
             rules = SafScanRules(skipSentSubfolders = false)
         )
         assertEquals(listOf("Sent"), includeSent.map { it.name })
+    }
+
+    @Test
+    fun selectSubfoldersToScan_alwaysIncludesIncomingPrivateSubfolderWhileSkippingSent() {
+        val subDirs = listOf(
+            SafSubDirEntry("id_private", "Private", 5000L),
+            SafSubDirEntry("id_sent", "Sent", 6000L),
+            SafSubDirEntry("id_hidden", ".Links", 7000L)
+        )
+
+        val result = SafSyncLogic.selectSubfoldersToScan(
+            subDirs = subDirs,
+            minModifiedCutoff = 0L,
+            rules = SafScanRules(skipSentSubfolders = true),
+            parentDocId = "primary:Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video"
+        )
+        assertEquals(listOf("Private"), result.map { it.name })
+    }
+
+    @Test
+    fun selectSubfoldersToScan_appliesStrictWhatsAppMediaAllowlistAndTypePruning() {
+        val mediaChildren = listOf(
+            SafSubDirEntry("1", "WallPaper", 100L),
+            SafSubDirEntry("2", "WhatsApp AI Media", 200L),
+            SafSubDirEntry("3", "WhatsApp Animated Gifs", 300L),
+            SafSubDirEntry("4", "WhatsApp Audio", 400L),
+            SafSubDirEntry("5", "WhatsApp Branded Stickers", 500L),
+            SafSubDirEntry("6", "WhatsApp Business Attachments", 600L),
+            SafSubDirEntry("7", "WhatsApp Documents", 700L),
+            SafSubDirEntry("8", "WhatsApp Images", 800L),
+            SafSubDirEntry("9", "WhatsApp Profile Photos", 900L),
+            SafSubDirEntry("10", "WhatsApp Sticker Packs", 1000L),
+            SafSubDirEntry("11", "WhatsApp Stickers", 1100L),
+            SafSubDirEntry("12", "WhatsApp Video", 1200L),
+            SafSubDirEntry("13", "WhatsApp Video Notes", 1300L),
+            SafSubDirEntry("14", "WhatsApp Voice Notes", 1400L),
+            SafSubDirEntry("15", ".Statuses", 1500L)
+        )
+
+        val allEnabled = SafSyncLogic.selectSubfoldersToScan(
+            subDirs = mediaChildren,
+            minModifiedCutoff = 0L,
+            rules = SafScanRules(
+                includeImages = true,
+                includeVideos = true,
+                includeAudio = true,
+                includeDocuments = true
+            ),
+            parentDocId = "primary:Android/media/com.whatsapp/WhatsApp/Media"
+        ).map { it.name }.toSet()
+
+        assertEquals(
+            setOf(
+                "WhatsApp Images",
+                "WhatsApp Video",
+                "WhatsApp Voice Notes",
+                "WhatsApp Video Notes",
+                "WhatsApp Audio",
+                "WhatsApp Documents"
+            ),
+            allEnabled
+        )
+
+        // When videos and documents are turned OFF, those subfolders are never entered at all
+        val photosAndVoiceOnly = SafSyncLogic.selectSubfoldersToScan(
+            subDirs = mediaChildren,
+            minModifiedCutoff = 0L,
+            rules = SafScanRules(
+                includeImages = true,
+                includeVideos = false,
+                includeAudio = true,
+                includeDocuments = false
+            ),
+            parentDocId = "primary:Android/media/com.whatsapp/WhatsApp/Media"
+        ).map { it.name }.toSet()
+
+        assertEquals(
+            setOf("WhatsApp Images", "WhatsApp Voice Notes", "WhatsApp Audio"),
+            photosAndVoiceOnly
+        )
+    }
+
+    @Test
+    fun selectSubfoldersToScan_fromWhatsAppAppRootOnlyEntersMediaAndSkipsDatabasesAndBackups() {
+        val appRootChildren = listOf(
+            SafSubDirEntry("1", "Backups", 100L),
+            SafSubDirEntry("2", "Databases", 200L),
+            SafSubDirEntry("3", "Media", 300L),
+            SafSubDirEntry("4", ".Shared", 400L)
+        )
+
+        val selected = SafSyncLogic.selectSubfoldersToScan(
+            subDirs = appRootChildren,
+            minModifiedCutoff = 0L,
+            rules = SafScanRules(),
+            parentDocId = "primary:Android/media/com.whatsapp/WhatsApp"
+        )
+        assertEquals(listOf("Media"), selected.map { it.name })
+    }
+
+    @Test
+    fun safFolderPathHelper_extractsRelativePathAndFormatsDisambiguatedLabels() {
+        val waImagesPrivateUri =
+            "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fmedia%2Fcom.whatsapp%2FWhatsApp%2FMedia%2FWhatsApp%20Images%2FPrivate"
+        val waVideoPrivateUri =
+            "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fmedia%2Fcom.whatsapp%2FWhatsApp%2FMedia%2FWhatsApp%20Video%2FPrivate"
+        val waMediaRootUri =
+            "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fmedia%2Fcom.whatsapp%2FWhatsApp%2FMedia"
+        val telegramPhotosUri =
+            "content://com.android.externalstorage.documents/tree/primary%3APictures%2FTelegram"
+
+        assertEquals(
+            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/Private",
+            SafFolderPathHelper.extractRelativePath(waImagesPrivateUri)
+        )
+        assertEquals(
+            "WhatsApp Images › Private",
+            SafFolderPathHelper.formatFriendlyFolderName(waImagesPrivateUri, "Private")
+        )
+        assertEquals(
+            "WhatsApp Video › Private",
+            SafFolderPathHelper.formatFriendlyFolderName(waVideoPrivateUri, "Private")
+        )
+        assertEquals(
+            "WhatsApp (All Media)",
+            SafFolderPathHelper.formatFriendlyFolderName(waMediaRootUri, "Media")
+        )
+        assertEquals(
+            "Telegram Photos",
+            SafFolderPathHelper.formatFriendlyFolderName(telegramPhotosUri, "Telegram")
+        )
+        assertTrue(SafFolderPathHelper.isSmartWhatsAppRoot(waMediaRootUri))
+        assertFalse(SafFolderPathHelper.isSmartWhatsAppRoot(waImagesPrivateUri))
+    }
+
+    @Test
+    fun safFolderPathHelper_resolvesActivePausedCoveredByParentAndNotConnectedStates() {
+        val whatsappGroup = SocialMediaFolderCatalog.POPULAR_APPS.first { it.appKey == "whatsapp" }
+        val imagesPreset = whatsappGroup.subPresets.first { it.id == "wa_images" }
+        val voicePreset = whatsappGroup.subPresets.first { it.id == "wa_voice_notes" }
+
+        // Not connected
+        assertEquals(
+            PresetCoverageState.NotConnected,
+            SafFolderPathHelper.resolvePresetCoverage(imagesPreset, emptyList())
+        )
+
+        // Connected parent WhatsApp/Media covers child presets
+        val parentFolder = WatchedFolderEntity(
+            treeUri = "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fmedia%2Fcom.whatsapp%2FWhatsApp%2FMedia",
+            displayName = "WhatsApp (All Media)",
+            isEnabled = true
+        )
+        val primaryCoverage = SafFolderPathHelper.resolvePresetCoverage(whatsappGroup.primaryPreset, listOf(parentFolder))
+        assertTrue(primaryCoverage is PresetCoverageState.Active)
+
+        val imagesCoverage = SafFolderPathHelper.resolvePresetCoverage(imagesPreset, listOf(parentFolder))
+        assertTrue(imagesCoverage is PresetCoverageState.CoveredByParent)
+
+        val voiceCoverage = SafFolderPathHelper.resolvePresetCoverage(voicePreset, listOf(parentFolder))
+        assertTrue(voiceCoverage is PresetCoverageState.CoveredByParent)
+
+        // Paused exact folder shows Paused state
+        val pausedImages = WatchedFolderEntity(
+            treeUri = "content://com.android.externalstorage.documents/tree/primary%3AAndroid%2Fmedia%2Fcom.whatsapp%2FWhatsApp%2FMedia%2FWhatsApp%20Images",
+            displayName = "WhatsApp Images",
+            isEnabled = false
+        )
+        val pausedState = SafFolderPathHelper.resolvePresetCoverage(imagesPreset, listOf(pausedImages))
+        assertTrue(pausedState is PresetCoverageState.Paused)
     }
 
     @Test

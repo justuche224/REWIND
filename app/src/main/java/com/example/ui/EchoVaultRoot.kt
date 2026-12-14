@@ -1,12 +1,16 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -80,6 +84,8 @@ import com.example.data.storage.VaultBackupManager
 import com.example.service.VaultAlertNotifier
 import com.example.ui.components.BackupPassphraseDialog
 import com.example.ui.components.MediaFolderGuideSheet
+import com.example.ui.components.PopularFolderPreset
+import com.example.ui.components.SafFolderPathHelper
 import com.example.ui.components.SafScannerRulesSheet
 import com.example.ui.screens.AppPickerScreen
 import com.example.ui.screens.ChatsScreen
@@ -173,6 +179,9 @@ fun EchoVaultRoot(
     val ignoredKeys = remember(ignoredConversations) {
         ignoredConversations.map { it.conversationKey }.toSet()
     }
+    val installedPackages = remember(monitoredApps) {
+        monitoredApps.map { it.packageName }.toSet()
+    }
 
     // Selected conversation for Expanded / Tablet List-Detail mode
     var selectedTabletConversationId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -201,7 +210,7 @@ fun EchoVaultRoot(
     }
 
     val safFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
+        contract = OpenDocumentTreeAtUriContract()
     ) { uri: Uri? ->
         if (uri != null) {
             viewModel.addWatchedSafFolder(uri)
@@ -281,6 +290,11 @@ fun EchoVaultRoot(
     val pickSafFolder = {
         viewModel.markExternalLauncherStarted()
         safFolderLauncher.launch(null)
+    }
+    val pickSafFolderAtPreset: (PopularFolderPreset) -> Unit = { preset ->
+        viewModel.markExternalLauncherStarted()
+        val initialUri = SafFolderPathHelper.buildInitialDocumentUri(preset.preferredRelativePath())
+        safFolderLauncher.launch(initialUri)
     }
     val startExportThread: (ConversationEntity, Boolean) -> Unit = { conv, asJson ->
         pendingExportConversationId = conv.id
@@ -705,10 +719,12 @@ fun EchoVaultRoot(
     if (showMediaFolderGuide) {
         MediaFolderGuideSheet(
             watchedFolders = watchedFolders,
+            installedPackages = installedPackages,
             scanRules = settings.safScanRules,
             isScanning = isScanningSaf,
             initialExpandTips = openFolderGuideWithTips,
             onChooseFolder = pickSafFolder,
+            onEnablePreset = pickSafFolderAtPreset,
             onOpenScanRules = {
                 showMediaFolderGuide = false
                 openFolderGuideWithTips = false
@@ -822,5 +838,35 @@ private fun openSystemBatterySettings(context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(fallback) }
+    }
+}
+
+/**
+ * Custom SAF tree picker contract that opens directly inside a target primary storage subfolder
+ * (via [StorageManager.getPrimaryStorageVolume] + [DocumentsContract.EXTRA_INITIAL_URI]) so
+ * non-technical users can just press "Use this folder › Allow".
+ */
+private class OpenDocumentTreeAtUriContract : ActivityResultContract<Uri?, Uri?>() {
+    override fun createIntent(context: Context, input: Uri?): Intent {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val storageManager = context.getSystemService(StorageManager::class.java)
+            storageManager?.primaryStorageVolume?.createOpenDocumentTreeIntent()
+                ?: Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        } else {
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        }
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        )
+        if (input != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, input)
+        }
+        return intent
+    }
+
+    override fun parseResult(resultCode: Int, intent: Intent?): Uri? {
+        return if (resultCode == Activity.RESULT_OK) intent?.data else null
     }
 }

@@ -20,6 +20,7 @@ import com.example.data.prefs.VaultSettings
 import com.example.data.storage.VaultStorageStats
 import com.example.service.EchoNotificationListenerService
 import com.example.service.VaultAlertNotifier
+import com.example.ui.components.SafFolderPathHelper
 import com.example.worker.SafSyncLogic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -406,18 +407,25 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
             runCatching {
                 app.contentResolver.takePersistableUriPermission(treeUri, flags)
             }
+            val treeUriString = treeUri.toString()
             val doc = DocumentFile.fromTreeUri(app, treeUri)
-            val displayName = doc?.name?.takeIf { it.isNotBlank() }
+            val rawName = doc?.name?.takeIf { it.isNotBlank() }
                 ?: treeUri.lastPathSegment?.substringAfterLast(':')
                 ?: "Selected folder"
-            repository.addWatchedFolder(treeUri.toString(), displayName)
-            val addedMessage = if (SafSyncLogic.isWeeklySubfolderName(displayName)) {
-                "Connected \"$displayName\" — tip: connect parent \"WhatsApp Voice Notes\" so new weeks auto-sync"
-            } else {
-                "Connected \"$displayName\" — saved files will appear in Media"
+            val displayName = SafFolderPathHelper.formatFriendlyFolderName(treeUriString, rawName)
+            repository.addWatchedFolder(treeUriString, displayName)
+            val isWeeklyLeaf = SafSyncLogic.isWeeklySubfolderName(rawName)
+            val isSmartWhatsApp = SafFolderPathHelper.isSmartWhatsAppRoot(treeUriString)
+            val addedMessage = when {
+                isWeeklyLeaf ->
+                    "Connected \"$displayName\" — tip: connect parent \"WhatsApp Voice Notes\" so new weeks auto-sync"
+                isSmartWhatsApp ->
+                    "Connected \"$displayName\" — scanning 6 chat folders (skipping Stickers & Sent)"
+                else ->
+                    "Connected \"$displayName\" — saved files will appear in Media"
             }
             _snackbarMessage.value = addedMessage
-            scanSafFoldersNow(preserveExistingMessage = SafSyncLogic.isWeeklySubfolderName(displayName))
+            scanSafFoldersNow(preserveExistingMessage = isWeeklyLeaf || isSmartWhatsApp)
         }
     }
 

@@ -15,14 +15,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -39,8 +39,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -83,17 +81,20 @@ import com.example.ui.theme.TextTertiary
 import com.example.worker.SafSyncLogic
 
 /**
- * Guided bottom sheet for connecting chat media folders, configuring scanner limits,
- * reading auto-download & WhatsApp Voice Notes tips, and finding popular social media folder paths.
+ * Guided bottom sheet featuring one-tap SAF deep-link setup for installed chat/social apps
+ * (with expandable per-folder lists), connected folder management with smart labels,
+ * scanner limits, and auto-download tips.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MediaFolderGuideSheet(
     watchedFolders: List<WatchedFolderEntity>,
+    installedPackages: Set<String>,
     scanRules: SafScanRules,
     isScanning: Boolean,
     initialExpandTips: Boolean = false,
     onChooseFolder: () -> Unit,
+    onEnablePreset: (PopularFolderPreset) -> Unit,
     onOpenScanRules: () -> Unit,
     onToggleFolder: (String, Boolean) -> Unit,
     onRemoveFolder: (String) -> Unit,
@@ -102,20 +103,23 @@ fun MediaFolderGuideSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val is24Hour = rememberIs24HourFormat()
-    var showTips by remember(initialExpandTips, watchedFolders.isEmpty()) {
-        mutableStateOf(initialExpandTips || watchedFolders.isEmpty())
-    }
-    var showWhereToFind by remember(watchedFolders.isEmpty(), initialExpandTips) {
-        mutableStateOf(watchedFolders.isEmpty() || initialExpandTips)
-    }
-    var selectedCategory by remember { mutableStateOf(AppFolderCategory.ALL) }
 
-    val filteredApps = remember(selectedCategory) {
-        if (selectedCategory == AppFolderCategory.ALL) {
-            SocialMediaFolderCatalog.APP_FOLDERS
-        } else {
-            SocialMediaFolderCatalog.APP_FOLDERS.filter { it.category == selectedCategory }
+    var expandedAppKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showOtherApps by remember { mutableStateOf(false) }
+    var showTips by remember(initialExpandTips) { mutableStateOf(initialExpandTips) }
+
+    val (installedGroups, otherGroups) = remember(installedPackages) {
+        val installed = mutableListOf<Pair<PopularAppFolderGroup, String>>()
+        val others = mutableListOf<PopularAppFolderGroup>()
+        SocialMediaFolderCatalog.POPULAR_APPS.forEach { group ->
+            val matchedPkg = group.packageNames.firstOrNull { it in installedPackages }
+            if (matchedPkg != null) {
+                installed += group to matchedPkg
+            } else {
+                others += group
+            }
         }
+        installed to others
     }
 
     ModalBottomSheet(
@@ -160,12 +164,12 @@ fun MediaFolderGuideSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Saved Folders & Guide",
+                        text = "Saved Folders & Quick Setup",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Keep photos, videos & voice notes even if deleted",
+                        text = "Tap Enable on an app to jump straight to its folder, then press Allow",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -174,7 +178,128 @@ fun MediaFolderGuideSheet(
 
             Spacer(Modifier.height(16.dp))
 
-            // Connected folders section (if any exist)
+            // ---- 1. ONE-TAP POPULAR APPS (INSTALLED FIRST) ----
+            Text(
+                text = if (installedGroups.isNotEmpty()) {
+                    "QUICK SETUP • INSTALLED ON THIS DEVICE (${installedGroups.size})"
+                } else {
+                    "QUICK SETUP • POPULAR APPS"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+            )
+
+            val primaryDisplayGroups: List<Pair<PopularAppFolderGroup, String?>> =
+                if (installedGroups.isNotEmpty()) {
+                    installedGroups.map { it.first to it.second }
+                } else {
+                    otherGroups.map { it to null }
+                }
+
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = OneUiCardElevated,
+                border = BorderStroke(1.dp, OneUiDivider),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    primaryDisplayGroups.forEachIndexed { idx, (group, installedPkg) ->
+                        PopularAppSetupRow(
+                            group = group,
+                            installedPackageName = installedPkg,
+                            watchedFolders = watchedFolders,
+                            expanded = group.appKey in expandedAppKeys,
+                            onToggleExpand = {
+                                expandedAppKeys = if (group.appKey in expandedAppKeys) {
+                                    expandedAppKeys - group.appKey
+                                } else {
+                                    expandedAppKeys + group.appKey
+                                }
+                            },
+                            onEnablePreset = { preset ->
+                                onEnablePreset(preset)
+                            },
+                            onToggleFolder = onToggleFolder
+                        )
+                        if (idx < primaryDisplayGroups.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = OneUiDivider
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Collapsible "Other supported apps" when we have installed apps above
+            if (installedGroups.isNotEmpty() && otherGroups.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = OneUiCardElevated,
+                    border = BorderStroke(1.dp, OneUiDivider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showOtherApps = !showOtherApps }
+                                .padding(horizontal = 16.dp, vertical = 13.dp)
+                                .testTag("guide_toggle_other_apps"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Other supported apps (${otherGroups.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextSecondary
+                            )
+                            Icon(
+                                imageVector = if (showOtherApps) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showOtherApps) "Hide other apps" else "Show other apps",
+                                tint = TextSecondary
+                            )
+                        }
+                        AnimatedVisibility(visible = showOtherApps) {
+                            Column {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    color = OneUiDivider
+                                )
+                                otherGroups.forEachIndexed { idx, group ->
+                                    PopularAppSetupRow(
+                                        group = group,
+                                        installedPackageName = null,
+                                        watchedFolders = watchedFolders,
+                                        expanded = group.appKey in expandedAppKeys,
+                                        onToggleExpand = {
+                                            expandedAppKeys = if (group.appKey in expandedAppKeys) {
+                                                expandedAppKeys - group.appKey
+                                            } else {
+                                                expandedAppKeys + group.appKey
+                                            }
+                                        },
+                                        onEnablePreset = onEnablePreset,
+                                        onToggleFolder = onToggleFolder
+                                    )
+                                    if (idx < otherGroups.lastIndex) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(horizontal = 14.dp),
+                                            color = OneUiDivider
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // ---- 2. CONNECTED FOLDERS (with clear disambiguated names) ----
             if (watchedFolders.isNotEmpty()) {
                 Text(
                     text = "CONNECTED FOLDERS (${watchedFolders.size})",
@@ -190,8 +315,13 @@ fun MediaFolderGuideSheet(
                 ) {
                     Column {
                         watchedFolders.forEachIndexed { idx, folder ->
+                            val friendlyName = SafFolderPathHelper.formatFriendlyFolderName(
+                                treeUriString = folder.treeUri,
+                                fallbackName = folder.displayName
+                            )
                             val isWeeklySubfolder = SafSyncLogic.isWeeklySubfolderName(folder.displayName)
-                            val isVoiceNotesParent = folder.displayName.contains("voice", ignoreCase = true)
+                            val isVoiceNotesParent = friendlyName.contains("voice", ignoreCase = true)
+                            val isSmartWhatsAppRoot = SafFolderPathHelper.isSmartWhatsAppRoot(folder.treeUri)
 
                             Column(
                                 modifier = Modifier
@@ -203,11 +333,15 @@ fun MediaFolderGuideSheet(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = if (isVoiceNotesParent) Icons.Rounded.GraphicEq else Icons.Rounded.Folder,
+                                        imageVector = when {
+                                            isSmartWhatsAppRoot -> Icons.Rounded.AutoAwesome
+                                            isVoiceNotesParent -> Icons.Rounded.GraphicEq
+                                            else -> Icons.Rounded.Folder
+                                        },
                                         contentDescription = null,
                                         tint = when {
                                             isWeeklySubfolder -> EditedAmber
-                                            isVoiceNotesParent && folder.isEnabled -> LiveEmerald
+                                            (isVoiceNotesParent || isSmartWhatsAppRoot) && folder.isEnabled -> LiveEmerald
                                             folder.isEnabled -> OneUiBlue
                                             else -> TextTertiary
                                         },
@@ -216,7 +350,7 @@ fun MediaFolderGuideSheet(
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = folder.displayName,
+                                            text = friendlyName,
                                             style = MaterialTheme.typography.titleSmall,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -269,11 +403,24 @@ fun MediaFolderGuideSheet(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Text(
-                                                text = "This looks like a single weekly folder (${folder.displayName}). Connect the parent \"WhatsApp Voice Notes\" folder instead so new weeks sync automatically.",
+                                                text = "Single weekly folder (${folder.displayName}). Use WhatsApp Quick Setup above to connect Voice Notes or All Media so new weeks auto-sync.",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextSecondary
                                             )
                                         }
+                                    }
+                                } else if (isSmartWhatsAppRoot) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = LiveContainer
+                                    ) {
+                                        Text(
+                                            text = "Smart 6-folder scan • Includes Private & weekly Voice Notes • Skips Stickers & Sent",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LiveEmerald,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
                                     }
                                 } else if (isVoiceNotesParent) {
                                     Spacer(Modifier.height(4.dp))
@@ -302,7 +449,7 @@ fun MediaFolderGuideSheet(
                 Spacer(Modifier.height(12.dp))
             }
 
-            // Scanner Limits & Rules quick row
+            // ---- 3. SCANNER SIZE & TYPE LIMITS ----
             Surface(
                 onClick = onOpenScanRules,
                 shape = RoundedCornerShape(20.dp),
@@ -357,7 +504,7 @@ fun MediaFolderGuideSheet(
 
             Spacer(Modifier.height(12.dp))
 
-            // Expandable Pro Tips (Auto Media Download & WhatsApp Voice Notes)
+            // ---- 4. TIPS FOR BETTER MEDIA BACKUP ----
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = OneUiCardElevated,
@@ -406,80 +553,6 @@ fun MediaFolderGuideSheet(
                             SocialMediaFolderCatalog.QUICK_TIPS.forEach { tip ->
                                 TipItemCard(tip = tip)
                             }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Expandable "Where popular apps store their files" guide
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = OneUiCardElevated,
-                border = BorderStroke(1.dp, OneUiDivider),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showWhereToFind = !showWhereToFind }
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                            .testTag("guide_toggle_app_folders"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Where popular apps store media (${SocialMediaFolderCatalog.APP_FOLDERS.size})",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = OneUiBlue
-                        )
-                        Icon(
-                            imageVector = if (showWhereToFind) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            contentDescription = if (showWhereToFind) "Hide folder locations" else "Show folder locations",
-                            tint = OneUiBlue
-                        )
-                    }
-
-                    AnimatedVisibility(visible = showWhereToFind) {
-                        Column(
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            HorizontalDivider(color = OneUiDivider)
-
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(AppFolderCategory.entries) { category ->
-                                    val selected = selectedCategory == category
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { selectedCategory = category },
-                                        label = { Text(category.label, style = MaterialTheme.typography.labelMedium) },
-                                        shape = RoundedCornerShape(50),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = OneUiBlueContainer,
-                                            selectedLabelColor = OneUiBlue,
-                                            containerColor = OneUiCard,
-                                            labelColor = TextSecondary
-                                        ),
-                                        border = FilterChipDefaults.filterChipBorder(
-                                            enabled = true,
-                                            selected = selected,
-                                            borderColor = OneUiDivider,
-                                            selectedBorderColor = OneUiBlue.copy(alpha = 0.5f)
-                                        )
-                                    )
-                                }
-                            }
-
-                            filteredApps.forEachIndexed { index, entry ->
-                                AppFolderGuideCard(entry = entry)
-                                if (index < filteredApps.lastIndex) {
-                                    HorizontalDivider(color = OneUiDivider)
-                                }
-                            }
-
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = EditedContainer.copy(alpha = 0.7f),
@@ -498,7 +571,7 @@ fun MediaFolderGuideSheet(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
-                                        text = "Android Tip: If Android says \"Can't use this folder\", open a specific subfolder inside it (like WhatsApp Images or WhatsApp Voice Notes instead of Media) and tap \"Use this folder\".",
+                                        text = "Android Tip: If Android says \"Can't use this folder\", expand the app above and enable a specific subfolder (like Photos or Voice Notes) instead.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -509,9 +582,9 @@ fun MediaFolderGuideSheet(
                 }
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Primary actions
+            // ---- 5. CUSTOM FOLDER & SCAN ACTIONS ----
             Button(
                 onClick = {
                     onDismiss()
@@ -534,7 +607,7 @@ fun MediaFolderGuideSheet(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (watchedFolders.isEmpty()) "Choose a Folder" else "Add Another Folder",
+                    text = "Choose Custom Folder",
                     style = MaterialTheme.typography.labelLarge
                 )
             }
@@ -573,6 +646,354 @@ fun MediaFolderGuideSheet(
             }
 
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun PopularAppSetupRow(
+    group: PopularAppFolderGroup,
+    installedPackageName: String?,
+    watchedFolders: List<WatchedFolderEntity>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onEnablePreset: (PopularFolderPreset) -> Unit,
+    onToggleFolder: (String, Boolean) -> Unit
+) {
+    val primaryCoverage = remember(group, watchedFolders) {
+        SafFolderPathHelper.resolvePresetCoverage(group.primaryPreset, watchedFolders)
+    }
+    val activeSubCount = remember(group, watchedFolders) {
+        group.subPresets.count { sub ->
+            val cov = SafFolderPathHelper.resolvePresetCoverage(sub, watchedFolders)
+            cov is PresetCoverageState.Active || cov is PresetCoverageState.CoveredByParent
+        }
+    }
+
+    val statusText = when (primaryCoverage) {
+        is PresetCoverageState.Active -> if (group.primaryPreset.isRecommendedParent) {
+            "All media active • Smart 6-folder scan"
+        } else {
+            "Active • ${group.primaryPreset.displayBreadcrumb()}"
+        }
+        is PresetCoverageState.Paused -> "Paused • Tap Resume to re-enable"
+        is PresetCoverageState.CoveredByParent -> "Covered automatically"
+        PresetCoverageState.NotConnected -> when {
+            activeSubCount > 0 -> "$activeSubCount of ${group.subPresets.size} folder(s) active • Tap to expand"
+            else -> group.primaryPreset.subtitle
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand)
+                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .testTag("preset_app_row_${group.appKey}"),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (installedPackageName != null) {
+                AppIconImage(
+                    packageName = installedPackageName,
+                    appLabel = group.appName,
+                    size = 38.dp
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(OneUiCard),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = group.appName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when {
+                        primaryCoverage is PresetCoverageState.Active || activeSubCount > 0 -> LiveEmerald
+                        else -> TextSecondary
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            // Primary 1-tap action pill
+            when (primaryCoverage) {
+                is PresetCoverageState.Active -> {
+                    Surface(
+                        onClick = {
+                            primaryCoverage.matchingFolders.forEach { onToggleFolder(it.treeUri, false) }
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = LiveContainer,
+                        border = BorderStroke(1.dp, LiveEmerald.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("preset_primary_action_${group.appKey}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = LiveEmerald,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Active",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LiveEmerald
+                            )
+                        }
+                    }
+                }
+                is PresetCoverageState.Paused -> {
+                    Surface(
+                        onClick = {
+                            primaryCoverage.matchingFolders.forEach { onToggleFolder(it.treeUri, true) }
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = OneUiBlueContainer,
+                        border = BorderStroke(1.dp, OneUiBlue.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("preset_primary_action_${group.appKey}")
+                    ) {
+                        Text(
+                            text = "Resume",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = OneUiBlue,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                is PresetCoverageState.CoveredByParent -> {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = LiveContainer
+                    ) {
+                        Text(
+                            text = "Covered",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = LiveEmerald,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                PresetCoverageState.NotConnected -> {
+                    Surface(
+                        onClick = { onEnablePreset(group.primaryPreset) },
+                        shape = RoundedCornerShape(50),
+                        color = OneUiBlueContainer,
+                        border = BorderStroke(1.dp, OneUiBlue.copy(alpha = 0.5f)),
+                        modifier = Modifier.testTag("preset_primary_action_${group.appKey}")
+                    ) {
+                        Text(
+                            text = group.primaryActionLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = OneUiBlue,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier
+                    .size(34.dp)
+                    .testTag("preset_expand_${group.appKey}")
+            ) {
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Collapse folders" else "Expand folders",
+                    tint = TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                group.allPresets.forEach { preset ->
+                    val cov = SafFolderPathHelper.resolvePresetCoverage(preset, watchedFolders)
+                    SubfolderPresetCard(
+                        preset = preset,
+                        coverage = cov,
+                        onEnable = { onEnablePreset(preset) },
+                        onToggleFolder = onToggleFolder
+                    )
+                }
+
+                // Tailored auto-download tip for this app
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = OneUiCard,
+                    border = BorderStroke(1.dp, OneUiDivider),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lightbulb,
+                            contentDescription = null,
+                            tint = EditedAmber,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = group.autoDownloadTip,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubfolderPresetCard(
+    preset: PopularFolderPreset,
+    coverage: PresetCoverageState,
+    onEnable: () -> Unit,
+    onToggleFolder: (String, Boolean) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = OneUiCard,
+        border = BorderStroke(
+            width = 1.dp,
+            color = when (coverage) {
+                is PresetCoverageState.Active,
+                is PresetCoverageState.CoveredByParent -> LiveEmerald.copy(alpha = 0.35f)
+                else -> OneUiDivider
+            }
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("preset_sub_${preset.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = preset.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = preset.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = preset.displayBreadcrumb(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(Modifier.width(10.dp))
+
+            when (coverage) {
+                is PresetCoverageState.CoveredByParent -> {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = LiveContainer
+                    ) {
+                        Text(
+                            text = "Covered",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LiveEmerald,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+                is PresetCoverageState.Active -> {
+                    Switch(
+                        checked = true,
+                        onCheckedChange = { enabled ->
+                            coverage.matchingFolders.forEach { onToggleFolder(it.treeUri, enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = LiveEmerald,
+                            uncheckedTrackColor = OneUiCardElevated
+                        )
+                    )
+                }
+                is PresetCoverageState.Paused -> {
+                    Switch(
+                        checked = false,
+                        onCheckedChange = { enabled ->
+                            coverage.matchingFolders.forEach { onToggleFolder(it.treeUri, enabled) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = OneUiBlue,
+                            uncheckedTrackColor = OneUiCardElevated
+                        )
+                    )
+                }
+                PresetCoverageState.NotConnected -> {
+                    Surface(
+                        onClick = onEnable,
+                        shape = RoundedCornerShape(50),
+                        color = OneUiBlueContainer,
+                        border = BorderStroke(1.dp, OneUiBlue.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("preset_sub_enable_${preset.id}")
+                    ) {
+                        Text(
+                            text = "Enable",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = OneUiBlue,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -617,61 +1038,6 @@ private fun TipItemCard(tip: MediaBackupTip) {
                 text = tip.body,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
-            )
-        }
-    }
-}
-
-@Composable
-private fun AppFolderGuideCard(entry: AppFolderGuideEntry) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = entry.appName,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = LiveEmerald
-            )
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = OneUiCard,
-                border = BorderStroke(1.dp, OneUiDivider)
-            ) {
-                Text(
-                    text = entry.supportBadge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
-        }
-        entry.paths.forEach { path ->
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = OneUiCard,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = path,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        }
-        Text(
-            text = "Tip: ${entry.autoDownloadTip}",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary
-        )
-        if (!entry.extraNote.isNullOrBlank()) {
-            Text(
-                text = entry.extraNote,
-                style = MaterialTheme.typography.labelSmall,
-                color = TextTertiary
             )
         }
     }

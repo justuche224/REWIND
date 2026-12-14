@@ -351,8 +351,8 @@ fun SafScannerRulesSheet(
                     RuleToggleRow(
                         icon = Icons.Rounded.FolderOff,
                         iconTint = EditedAmber,
-                        title = "Skip \"Sent\" & \"Private\" subfolders",
-                        subtitle = "Avoids duplicating photos and videos you sent yourself",
+                        title = "Skip outgoing \"Sent\" subfolders",
+                        subtitle = "Avoids duplicating files you sent yourself while keeping incoming \"Private\" folders",
                         checked = rules.skipSentSubfolders,
                         onCheckedChange = { onUpdateRules(rules.copy(skipSentSubfolders = it)) },
                         tag = "saf_rule_skip_sent"
