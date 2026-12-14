@@ -72,6 +72,16 @@ interface EchoVaultDao {
     @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC, id ASC")
     fun observeMessagesWithRevisions(conversationId: Long): Flow<List<MessageWithRevisions>>
 
+    @Transaction
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId ORDER BY timestamp ASC, id ASC")
+    suspend fun getMessagesWithRevisionsOnce(conversationId: Long): List<MessageWithRevisions>
+
+    @Query("SELECT * FROM messages ORDER BY timestamp ASC, id ASC")
+    suspend fun getAllMessagesOnce(): List<MessageEntity>
+
+    @Query("SELECT * FROM message_revisions ORDER BY changedAt ASC, id ASC")
+    suspend fun getAllRevisionsOnce(): List<MessageRevisionEntity>
+
     @Query("SELECT * FROM messages WHERE fingerprint = :fingerprint LIMIT 1")
     suspend fun getMessageByFingerprint(fingerprint: String): MessageEntity?
 
@@ -206,6 +216,30 @@ interface EchoVaultDao {
         deleteMediaAssetsForConversation(conversationId)
         deleteConversationById(conversationId)
         return (previewPaths + mediaPaths).distinct().filter { isPathUnreferenced(it) }
+    }
+
+    @Transaction
+    suspend fun deleteConversationsAtomic(conversationIds: List<Long>): List<String> {
+        val candidatePaths = mutableSetOf<String>()
+        for (conversationId in conversationIds) {
+            candidatePaths += getPreviewPathsForConversation(conversationId)
+            candidatePaths += getMediaPathsForConversation(conversationId)
+            deleteMediaAssetsForConversation(conversationId)
+            deleteConversationById(conversationId)
+        }
+        return candidatePaths.filter { isPathUnreferenced(it) }
+    }
+
+    @Query("UPDATE conversations SET isPinned = :pinned WHERE id IN (:ids)")
+    suspend fun setConversationsPinned(ids: List<Long>, pinned: Boolean)
+
+    @Transaction
+    suspend fun deleteMediaAssetsAtomic(assetIds: List<Long>): List<String> {
+        val paths = mutableListOf<String>()
+        for (id in assetIds) {
+            deleteMediaAssetAtomic(id)?.let { paths.add(it) }
+        }
+        return paths.distinct()
     }
 
     @Transaction
@@ -358,4 +392,71 @@ interface EchoVaultDao {
 
     @Query("DELETE FROM watched_folders WHERE treeUri = :treeUri")
     suspend fun deleteWatchedFolder(treeUri: String)
+
+    // ---- Ignored / Muted Conversations ----
+
+    @Query("SELECT * FROM ignored_conversations ORDER BY ignoredAt DESC")
+    fun observeIgnoredConversations(): Flow<List<IgnoredConversationEntity>>
+
+    @Query("SELECT * FROM ignored_conversations ORDER BY ignoredAt DESC")
+    suspend fun getAllIgnoredConversationsOnce(): List<IgnoredConversationEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM ignored_conversations WHERE conversationKey = :conversationKey)")
+    suspend fun isConversationIgnored(conversationKey: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertIgnoredConversation(item: IgnoredConversationEntity)
+
+    @Query("DELETE FROM ignored_conversations WHERE conversationKey = :conversationKey")
+    suspend fun deleteIgnoredConversation(conversationKey: String)
+
+    // ---- Vault Backup, Restore & Full Wipe ----
+
+    @Query("SELECT * FROM monitored_apps")
+    suspend fun getAllMonitoredAppsOnce(): List<MonitoredAppEntity>
+
+    @Query("DELETE FROM conversations")
+    suspend fun deleteAllConversations()
+
+    @Query("DELETE FROM media_assets")
+    suspend fun deleteAllMediaAssets()
+
+    @Query("DELETE FROM dismissed_media")
+    suspend fun deleteAllDismissedMedia()
+
+    @Query("DELETE FROM ignored_conversations")
+    suspend fun deleteAllIgnoredConversations()
+
+    @Query("UPDATE monitored_apps SET capturedCount = 0")
+    suspend fun resetAllAppCapturedCounts()
+
+    @Transaction
+    suspend fun wipeVaultDataAtomic() {
+        deleteAllMediaAssets()
+        deleteAllConversations()
+        deleteAllDismissedMedia()
+        deleteAllIgnoredConversations()
+        resetAllAppCapturedCounts()
+    }
+
+    @Transaction
+    suspend fun recalculateConversationSummaryAtomic(conversationId: Long) {
+        val conv = getConversationById(conversationId) ?: return
+        val latest = getRecentMessagesInConversation(conversationId, limit = 1).firstOrNull()
+        val total = countMessagesInConversation(conversationId)
+        val deleted = countDeletedInConversation(conversationId)
+        val edited = countEditedInConversation(conversationId)
+        val media = countMediaInConversation(conversationId)
+        updateConversation(
+            conv.copy(
+                lastMessageText = latest?.currentText ?: conv.lastMessageText,
+                lastSenderName = latest?.senderName ?: conv.lastSenderName,
+                lastTimestamp = latest?.timestamp ?: conv.lastTimestamp,
+                totalCount = total,
+                deletedCount = deleted,
+                editedCount = edited,
+                hasMedia = media > 0
+            )
+        )
+    }
 }

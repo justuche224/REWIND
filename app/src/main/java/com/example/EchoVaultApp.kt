@@ -41,7 +41,8 @@ class EchoVaultApp : Application() {
         safSyncEngine = SafMediaSyncEngine(
             context = this,
             dao = database.dao(),
-            fileManager = fileManager
+            fileManager = fileManager,
+            preferences = preferences
         )
 
         WorkScheduler.schedulePeriodicCleanup(this)

@@ -1,11 +1,20 @@
 package com.example
 
+import com.example.data.local.ConversationEntity
+import com.example.data.local.MessageEntity
+import com.example.data.local.MessageRevisionEntity
+import com.example.data.local.MessageWithRevisions
 import com.example.data.prefs.VaultSettings
 import com.example.data.repository.VaultRepository
+import com.example.data.storage.ThreadExportFormatter
+import com.example.data.storage.VaultBackupCrypto
 import com.example.ui.components.VaultFormatters
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import java.util.Calendar
 import java.util.Locale
@@ -121,5 +130,96 @@ class VaultUtilityUnitTest {
     fun floorMod_handlesIntMinValueSafelyForAvatarPaletteIndex() {
         val idx = Math.floorMod(Int.MIN_VALUE, 5)
         assertTrue(idx in 0..4)
+    }
+
+    @Test
+    fun vaultBackupCrypto_roundTripAndTamperRejection() {
+        val payload = """{"schemaVersion":1,"conversations":[{"title":"Family Chat"}]}""".toByteArray(Charsets.UTF_8)
+        val pass = "correct-horse-battery".toCharArray()
+
+        val encrypted = VaultBackupCrypto.encrypt(payload, pass)
+        assertFalse(encrypted.contentEquals(payload))
+
+        val decrypted = VaultBackupCrypto.decrypt(encrypted, pass)
+        assertArrayEquals(payload, decrypted)
+
+        // Wrong passphrase must fail GCM authentication
+        try {
+            VaultBackupCrypto.decrypt(encrypted, "wrong-passphrase".toCharArray())
+            fail("Expected decryption to fail with wrong passphrase")
+        } catch (expected: IllegalArgumentException) {
+            assertTrue(expected.message?.contains("Incorrect passphrase", ignoreCase = true) == true)
+        }
+
+        // Tampered ciphertext must fail GCM authentication
+        val tampered = encrypted.copyOf()
+        tampered[tampered.lastIndex] = (tampered[tampered.lastIndex].toInt() xor 0xFF).toByte()
+        try {
+            VaultBackupCrypto.decrypt(tampered, pass)
+            fail("Expected decryption to fail on tampered ciphertext")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+
+        // Short passphrase must be rejected
+        try {
+            VaultBackupCrypto.encrypt(payload, "123".toCharArray())
+            fail("Expected short passphrase rejection")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
+    }
+
+    @Test
+    fun threadExportFormatter_formatsTextJsonAndSafeFileName() {
+        val conv = ConversationEntity(
+            id = 7L,
+            conversationKey = "com.whatsapp::family",
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            title = "Weekend / Trip: \"2026\"",
+            isGroup = true,
+            totalCount = 1,
+            deletedCount = 1,
+            editedCount = 1
+        )
+        val msg = MessageEntity(
+            id = 10L,
+            conversationId = 7L,
+            fingerprint = "fp1",
+            notificationKey = "nk1",
+            senderName = "Maya",
+            currentText = "Meet at 8pm \"sharp\"\nBring snacks",
+            originalText = "Meet at 7pm",
+            isEdited = true,
+            editedAt = 1_700_000_100_000L,
+            isDeleted = true,
+            deletedAt = 1_700_000_200_000L,
+            timestamp = 1_700_000_000_000L
+        )
+        val rev = MessageRevisionEntity(
+            id = 1L,
+            messageId = 10L,
+            previousText = "Meet at 7pm",
+            newText = "Meet at 8pm \"sharp\"\nBring snacks",
+            changedAt = 1_700_000_100_000L
+        )
+        val items = listOf(MessageWithRevisions(msg, listOf(rev)))
+
+        val fileName = ThreadExportFormatter.suggestFileName(conv.title, "json")
+        assertTrue(fileName.startsWith("rewind_"))
+        assertTrue(fileName.endsWith(".json"))
+        assertFalse(fileName.contains('/'))
+        assertFalse(fileName.contains('"'))
+
+        val txt = ThreadExportFormatter.formatAsPlainText(conv, items)
+        assertTrue(txt.contains("DELETED"))
+        assertTrue(txt.contains("EDITED"))
+        assertTrue(txt.contains("Original: Meet at 7pm"))
+
+        val json = ThreadExportFormatter.formatAsJson(conv, items)
+        assertTrue(json.contains("\"schemaVersion\": 1"))
+        assertTrue(json.contains("\\\"sharp\\\"\\nBring snacks"))
+        assertTrue(json.contains("\"previousText\": \"Meet at 7pm\""))
     }
 }

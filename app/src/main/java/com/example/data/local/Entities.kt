@@ -152,3 +152,12 @@ data class DismissedMediaEntity(
     @PrimaryKey val originUri: String,
     val dismissedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "ignored_conversations")
+data class IgnoredConversationEntity(
+    @PrimaryKey val conversationKey: String,
+    val packageName: String,
+    val appName: String,
+    val title: String,
+    val ignoredAt: Long = System.currentTimeMillis()
+)

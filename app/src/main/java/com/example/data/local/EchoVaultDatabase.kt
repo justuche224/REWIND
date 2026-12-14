@@ -15,9 +15,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MediaAssetEntity::class,
         MonitoredAppEntity::class,
         WatchedFolderEntity::class,
-        DismissedMediaEntity::class
+        DismissedMediaEntity::class,
+        IgnoredConversationEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class EchoVaultDatabase : RoomDatabase() {
@@ -40,6 +41,23 @@ abstract class EchoVaultDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ignored_conversations` (
+                        `conversationKey` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `appName` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `ignoredAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`conversationKey`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: EchoVaultDatabase? = null
 
@@ -50,7 +68,7 @@ abstract class EchoVaultDatabase : RoomDatabase() {
                     EchoVaultDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

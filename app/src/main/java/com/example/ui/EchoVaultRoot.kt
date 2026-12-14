@@ -1,31 +1,42 @@
 package com.example.ui
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.PhotoLibrary
-import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -41,17 +52,20 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.annotation.StringRes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -59,6 +73,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.R
+import com.example.data.local.ConversationEntity
+import com.example.data.storage.ThreadExportFormatter
+import com.example.data.storage.VaultBackupManager
+import com.example.service.VaultAlertNotifier
+import com.example.ui.components.BackupPassphraseDialog
+import com.example.ui.components.MediaFolderGuideSheet
+import com.example.ui.components.SafScannerRulesSheet
 import com.example.ui.screens.AppPickerScreen
 import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.MediaVaultScreen
@@ -67,8 +89,10 @@ import com.example.ui.screens.VaultSettingsScreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.OneUiBlue
 import com.example.ui.theme.OneUiBlueContainer
+import com.example.ui.theme.OneUiDivider
 import com.example.ui.theme.OneUiSurface
 import com.example.ui.theme.TextSecondary
+import com.example.ui.theme.TextTertiary
 
 object Routes {
     const val CHATS = "chats"
@@ -113,8 +137,8 @@ private val TOP_DESTINATIONS = listOf(
     TopLevelDestination(
         route = Routes.VAULT,
         labelRes = R.string.nav_vault,
-        selectedIcon = Icons.Rounded.Shield,
-        unselectedIcon = Icons.Outlined.Shield,
+        selectedIcon = Icons.Rounded.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
         tag = "nav_vault"
     )
 )
@@ -123,7 +147,8 @@ private val TOP_DESTINATIONS = listOf(
 fun EchoVaultRoot(
     viewModel: EchoVaultViewModel,
     biometricAvailable: Boolean,
-    onRequestBiometricEnable: (Boolean) -> Unit
+    onRequestBiometricEnable: (Boolean) -> Unit,
+    onRequestWipeVault: () -> Unit
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -133,15 +158,32 @@ fun EchoVaultRoot(
     val hasNotificationAccess by viewModel.hasNotificationAccess.collectAsStateWithLifecycle()
     val isListenerConnected by viewModel.isListenerConnected.collectAsStateWithLifecycle()
     val isBatteryUnrestricted by viewModel.isBatteryUnrestricted.collectAsStateWithLifecycle()
+    val hasPostNotificationPermission by viewModel.hasPostNotificationPermission.collectAsStateWithLifecycle()
     val mediaTab by viewModel.mediaTab.collectAsStateWithLifecycle()
     val allMedia by viewModel.allMedia.collectAsStateWithLifecycle()
     val isScanningSaf by viewModel.isScanningSaf.collectAsStateWithLifecycle()
     val appSearch by viewModel.appSearchQuery.collectAsStateWithLifecycle()
     val monitoredApps by viewModel.monitoredApps.collectAsStateWithLifecycle()
     val watchedFolders by viewModel.watchedFolders.collectAsStateWithLifecycle()
+    val ignoredConversations by viewModel.ignoredConversations.collectAsStateWithLifecycle()
     val settings by viewModel.vaultSettings.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+
+    val ignoredKeys = remember(ignoredConversations) {
+        ignoredConversations.map { it.conversationKey }.toSet()
+    }
+
+    // Selected conversation for Expanded / Tablet List-Detail mode
+    var selectedTabletConversationId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    // Pending SAF / Export / Backup targets
+    var pendingExportConversationId by remember { mutableStateOf<Long?>(null) }
+    var pendingBackupExportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingBackupImportUri by remember { mutableStateOf<Uri?>(null) }
+    var showMediaFolderGuide by rememberSaveable { mutableStateOf(false) }
+    var openFolderGuideWithTips by rememberSaveable { mutableStateOf(false) }
+    var showSafScannerRules by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(snackbarMessage) {
         snackbarMessage?.let { msg ->
@@ -150,11 +192,67 @@ fun EchoVaultRoot(
         }
     }
 
+    // Clear tablet detail selection if that conversation was deleted
+    LaunchedEffect(chatsState.conversations, selectedTabletConversationId) {
+        val currentId = selectedTabletConversationId
+        if (currentId != null && chatsState.conversations.none { it.id == currentId }) {
+            selectedTabletConversationId = null
+        }
+    }
+
     val safFolderLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri: Uri? ->
         if (uri != null) {
             viewModel.addWatchedSafFolder(uri)
+        }
+    }
+
+    val postNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted: Boolean ->
+        if (granted) {
+            viewModel.setAlertOnDeleteOrEdit(true)
+            viewModel.showMessage("Quiet deletion & edit alerts enabled")
+        } else {
+            viewModel.setAlertOnDeleteOrEdit(false)
+            viewModel.showMessage("Notification permission denied — quiet alerts remain off")
+        }
+    }
+
+    val exportThreadTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        val convId = pendingExportConversationId
+        pendingExportConversationId = null
+        if (uri != null && convId != null) {
+            viewModel.exportThread(convId, uri, asJson = false)
+        }
+    }
+
+    val exportThreadJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        val convId = pendingExportConversationId
+        pendingExportConversationId = null
+        if (uri != null && convId != null) {
+            viewModel.exportThread(convId, uri, asJson = true)
+        }
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingBackupExportUri = uri
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            pendingBackupImportUri = uri
         }
     }
 
@@ -184,6 +282,39 @@ fun EchoVaultRoot(
         viewModel.markExternalLauncherStarted()
         safFolderLauncher.launch(null)
     }
+    val startExportThread: (ConversationEntity, Boolean) -> Unit = { conv, asJson ->
+        pendingExportConversationId = conv.id
+        viewModel.markExternalLauncherStarted()
+        val ext = if (asJson) "json" else "txt"
+        val suggested = ThreadExportFormatter.suggestFileName(conv.title, ext)
+        if (asJson) {
+            exportThreadJsonLauncher.launch(suggested)
+        } else {
+            exportThreadTxtLauncher.launch(suggested)
+        }
+    }
+    val startExportEncryptedBackup = {
+        viewModel.markExternalLauncherStarted()
+        exportBackupLauncher.launch(VaultBackupManager.suggestEncryptedBackupFileName())
+    }
+    val startImportEncryptedBackup = {
+        viewModel.markExternalLauncherStarted()
+        importBackupLauncher.launch(arrayOf("*/*"))
+    }
+    val toggleQuietAlerts: (Boolean) -> Unit = { enable ->
+        if (!enable) {
+            viewModel.setAlertOnDeleteOrEdit(false)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !VaultAlertNotifier.hasNotificationPermission(context)
+        ) {
+            viewModel.markExternalLauncherStarted()
+            postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.setAlertOnDeleteOrEdit(true)
+            viewModel.showMessage("Quiet deletion & edit alerts enabled")
+        }
+    }
+
     val shareFile: (String, String) -> Unit = { path, mime ->
         val shareUri = viewModel.getShareUri(path)
         if (shareUri != null) {
@@ -225,6 +356,7 @@ fun EchoVaultRoot(
             .background(AmoledBlack)
     ) {
         val useRail = maxWidth >= 600.dp
+        val useListDetail = maxWidth >= 840.dp
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -307,34 +439,140 @@ fun EchoVaultRoot(
                         .fillMaxHeight(),
                     contentAlignment = Alignment.TopCenter
                 ) {
+                    val navModifier = if (useListDetail && currentRoute == Routes.CHATS) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 760.dp)
+                    }
+
                     NavHost(
                         navController = navController,
                         startDestination = Routes.CHATS,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .widthIn(max = 760.dp)
+                        modifier = navModifier
                     ) {
                         composable(Routes.CHATS) {
-                            ChatsScreen(
-                                uiState = chatsState,
-                                hasNotificationAccess = hasNotificationAccess,
-                                isListenerConnected = isListenerConnected,
-                                isBatteryUnrestricted = isBatteryUnrestricted,
-                                watchedFolderCount = watchedFolders.size,
-                                hasDismissedSetupBanner = settings.hasDismissedSetupBanner,
-                                onSearchChange = viewModel::updateChatSearch,
-                                onSelectFilter = viewModel::selectChatFilter,
-                                onSelectApp = viewModel::selectAppFilter,
-                                onOpenConversation = { id ->
-                                    navController.navigate(Routes.thread(id))
-                                },
-                                onTogglePin = viewModel::togglePin,
-                                onDeleteConversation = viewModel::deleteConversation,
-                                onOpenNotificationSettings = openNotificationSettings,
-                                onPickSafFolder = pickSafFolder,
-                                onOpenBatterySettings = openBatterySettings,
-                                onDismissSetupBanner = viewModel::dismissSetupBanner
-                            )
+                            if (useListDetail) {
+                                Row(modifier = Modifier.fillMaxSize()) {
+                                    ChatsScreen(
+                                        uiState = chatsState,
+                                        hasNotificationAccess = hasNotificationAccess,
+                                        isListenerConnected = isListenerConnected,
+                                        isBatteryUnrestricted = isBatteryUnrestricted,
+                                        watchedFolderCount = watchedFolders.size,
+                                        hasDismissedSetupBanner = settings.hasDismissedSetupBanner,
+                                        selectedConversationId = selectedTabletConversationId,
+                                        onSearchChange = viewModel::updateChatSearch,
+                                        onSelectFilter = viewModel::selectChatFilter,
+                                        onSelectApp = viewModel::selectAppFilter,
+                                        onOpenConversation = { id ->
+                                            selectedTabletConversationId = id
+                                        },
+                                        onTogglePin = viewModel::togglePin,
+                                        onDeleteConversation = viewModel::deleteConversation,
+                                        onBatchPin = viewModel::setConversationsPinned,
+                                        onBatchIgnore = viewModel::ignoreConversations,
+                                        onBatchDelete = viewModel::deleteConversations,
+                                        onOpenNotificationSettings = openNotificationSettings,
+                                        onOpenMediaFolderGuide = { showMediaFolderGuide = true },
+                                        onOpenBatterySettings = openBatterySettings,
+                                        onOpenAppsTab = { navigateTopLevel(Routes.APPS) },
+                                        onStatusPillClick = {
+                                            if (!hasNotificationAccess) openNotificationSettings()
+                                            else navigateTopLevel(Routes.VAULT)
+                                        },
+                                        onDismissSetupBanner = viewModel::dismissSetupBanner,
+                                        modifier = Modifier
+                                            .weight(0.42f)
+                                            .fillMaxHeight()
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .width(1.dp)
+                                            .fillMaxHeight()
+                                            .background(OneUiDivider)
+                                    )
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(0.58f)
+                                            .fillMaxHeight()
+                                    ) {
+                                        val detailId = selectedTabletConversationId
+                                        if (detailId != null) {
+                                            val conversation by viewModel.observeConversation(detailId)
+                                                .collectAsStateWithLifecycle(initialValue = null)
+                                            val messages by viewModel.observeThreadMessages(detailId)
+                                                .collectAsStateWithLifecycle(initialValue = emptyList())
+                                            val isIgnored = conversation?.conversationKey in ignoredKeys
+
+                                            ThreadDetailScreen(
+                                                conversation = conversation,
+                                                messages = messages,
+                                                isConversationIgnored = isIgnored,
+                                                showBackButton = false,
+                                                onBack = { selectedTabletConversationId = null },
+                                                onTogglePin = { conversation?.let(viewModel::togglePin) },
+                                                onToggleIgnoreChat = {
+                                                    conversation?.let { conv ->
+                                                        if (isIgnored) {
+                                                            viewModel.unignoreConversation(conv.conversationKey, conv.title)
+                                                        } else {
+                                                            viewModel.ignoreConversation(conv)
+                                                        }
+                                                    }
+                                                },
+                                                onExportThreadTxt = {
+                                                    conversation?.let { startExportThread(it, false) }
+                                                },
+                                                onExportThreadJson = {
+                                                    conversation?.let { startExportThread(it, true) }
+                                                },
+                                                onDeleteThread = {
+                                                    viewModel.deleteConversation(detailId)
+                                                    selectedTabletConversationId = null
+                                                },
+                                                onShareImagePath = { path -> shareFile(path, "image/*") },
+                                                onOpenImageExternal = { path -> openFileExternally(path, "image/*") },
+                                                onCopiedMessage = viewModel::showMessage
+                                            )
+                                        } else {
+                                            EmptyDetailPane(totalMessages = chatsState.totalMessages)
+                                        }
+                                    }
+                                }
+                            } else {
+                                ChatsScreen(
+                                    uiState = chatsState,
+                                    hasNotificationAccess = hasNotificationAccess,
+                                    isListenerConnected = isListenerConnected,
+                                    isBatteryUnrestricted = isBatteryUnrestricted,
+                                    watchedFolderCount = watchedFolders.size,
+                                    hasDismissedSetupBanner = settings.hasDismissedSetupBanner,
+                                    onSearchChange = viewModel::updateChatSearch,
+                                    onSelectFilter = viewModel::selectChatFilter,
+                                    onSelectApp = viewModel::selectAppFilter,
+                                    onOpenConversation = { id ->
+                                        navController.navigate(Routes.thread(id))
+                                    },
+                                    onTogglePin = viewModel::togglePin,
+                                    onDeleteConversation = viewModel::deleteConversation,
+                                    onBatchPin = viewModel::setConversationsPinned,
+                                    onBatchIgnore = viewModel::ignoreConversations,
+                                    onBatchDelete = viewModel::deleteConversations,
+                                    onOpenNotificationSettings = openNotificationSettings,
+                                    onOpenMediaFolderGuide = { showMediaFolderGuide = true },
+                                    onOpenBatterySettings = openBatterySettings,
+                                    onOpenAppsTab = { navigateTopLevel(Routes.APPS) },
+                                    onStatusPillClick = {
+                                        if (!hasNotificationAccess) openNotificationSettings()
+                                        else navigateTopLevel(Routes.VAULT)
+                                    },
+                                    onDismissSetupBanner = viewModel::dismissSetupBanner
+                                )
+                            }
                         }
 
                         composable(
@@ -346,13 +584,31 @@ fun EchoVaultRoot(
                                 .collectAsStateWithLifecycle(initialValue = null)
                             val messages by viewModel.observeThreadMessages(conversationId)
                                 .collectAsStateWithLifecycle(initialValue = emptyList())
+                            val isIgnored = conversation?.conversationKey in ignoredKeys
 
                             ThreadDetailScreen(
                                 conversation = conversation,
                                 messages = messages,
+                                isConversationIgnored = isIgnored,
+                                showBackButton = true,
                                 onBack = { navController.popBackStack() },
                                 onTogglePin = {
                                     conversation?.let { viewModel.togglePin(it) }
+                                },
+                                onToggleIgnoreChat = {
+                                    conversation?.let { conv ->
+                                        if (isIgnored) {
+                                            viewModel.unignoreConversation(conv.conversationKey, conv.title)
+                                        } else {
+                                            viewModel.ignoreConversation(conv)
+                                        }
+                                    }
+                                },
+                                onExportThreadTxt = {
+                                    conversation?.let { startExportThread(it, false) }
+                                },
+                                onExportThreadJson = {
+                                    conversation?.let { startExportThread(it, true) }
                                 },
                                 onDeleteThread = {
                                     viewModel.deleteConversation(conversationId)
@@ -369,13 +625,25 @@ fun EchoVaultRoot(
                                 activeTab = mediaTab,
                                 allMedia = allMedia,
                                 watchedFolders = watchedFolders,
+                                scanRules = settings.safScanRules,
+                                hasDismissedFolderTipsBanner = settings.hasDismissedFolderTipsBanner,
                                 isScanning = isScanningSaf,
                                 onSelectTab = viewModel::selectMediaTab,
-                                onPickSafFolder = pickSafFolder,
-                                onScanNow = viewModel::scanSafFoldersNow,
+                                onOpenFolderGuide = {
+                                    openFolderGuideWithTips = false
+                                    showMediaFolderGuide = true
+                                },
+                                onOpenFolderTips = {
+                                    openFolderGuideWithTips = true
+                                    showMediaFolderGuide = true
+                                },
+                                onOpenScanRules = { showSafScannerRules = true },
+                                onDismissFolderTipsBanner = viewModel::dismissFolderTipsBanner,
+                                onScanNow = { viewModel.scanSafFoldersNow() },
                                 onShareMedia = { asset -> shareFile(asset.vaultFilePath, asset.mimeType) },
                                 onOpenMediaExternal = { asset -> openFileExternally(asset.vaultFilePath, asset.mimeType) },
-                                onDeleteMedia = viewModel::deleteMediaAsset
+                                onDeleteMedia = viewModel::deleteMediaAsset,
+                                onBatchDeleteMedia = viewModel::deleteMediaAssets
                             )
                         }
 
@@ -383,9 +651,11 @@ fun EchoVaultRoot(
                             AppPickerScreen(
                                 apps = monitoredApps,
                                 searchQuery = appSearch,
+                                hasNotificationAccess = hasNotificationAccess,
                                 onSearchChange = viewModel::updateAppSearch,
                                 onToggleApp = viewModel::setAppMonitored,
-                                onRefreshApps = viewModel::refreshInstalledApps
+                                onRefreshApps = viewModel::refreshInstalledApps,
+                                onOpenNotificationSettings = openNotificationSettings
                             )
                         }
 
@@ -395,21 +665,32 @@ fun EchoVaultRoot(
                                 hasNotificationAccess = hasNotificationAccess,
                                 isListenerConnected = isListenerConnected,
                                 isBatteryUnrestricted = isBatteryUnrestricted,
+                                hasPostNotificationPermission = hasPostNotificationPermission,
                                 biometricAvailable = biometricAvailable,
                                 watchedFolders = watchedFolders,
+                                ignoredConversations = ignoredConversations,
                                 storageStats = storageStats,
                                 isScanningSaf = isScanningSaf,
                                 onOpenNotificationSettings = openNotificationSettings,
                                 onOpenBatterySettings = openBatterySettings,
-                                onAddSafFolder = pickSafFolder,
-                                onToggleSafFolder = viewModel::toggleWatchedFolder,
-                                onRemoveSafFolder = viewModel::removeWatchedFolder,
-                                onScanSafNow = viewModel::scanSafFoldersNow,
+                                onOpenMediaFolderGuide = {
+                                    openFolderGuideWithTips = false
+                                    showMediaFolderGuide = true
+                                },
+                                onOpenSafScanRules = { showSafScannerRules = true },
+                                onScanSafNow = { viewModel.scanSafFoldersNow() },
                                 onToggleAutoScanSaf = viewModel::setAutoScanSafOnNotification,
                                 onToggleBiometricLock = onRequestBiometricEnable,
                                 onSelectLockTimeout = viewModel::setAutoLockTimeoutSeconds,
                                 onToggleFlagSecure = viewModel::setFlagSecureEnabled,
                                 onToggleSkipOtp = viewModel::setSkipOtpMessages,
+                                onToggleAlertOnDeleteOrEdit = toggleQuietAlerts,
+                                onUnignoreConversation = { ignored ->
+                                    viewModel.unignoreConversation(ignored.conversationKey, ignored.title)
+                                },
+                                onStartExportEncryptedBackup = startExportEncryptedBackup,
+                                onStartImportEncryptedBackup = startImportEncryptedBackup,
+                                onWipeEntireVault = onRequestWipeVault,
                                 onSelectRetentionDays = viewModel::setRetentionDays,
                                 onRunCleanupNow = viewModel::runCleanupNow,
                                 onClearMediaSource = viewModel::clearMediaSource
@@ -418,6 +699,105 @@ fun EchoVaultRoot(
                     }
                 }
             }
+        }
+    }
+
+    if (showMediaFolderGuide) {
+        MediaFolderGuideSheet(
+            watchedFolders = watchedFolders,
+            scanRules = settings.safScanRules,
+            isScanning = isScanningSaf,
+            initialExpandTips = openFolderGuideWithTips,
+            onChooseFolder = pickSafFolder,
+            onOpenScanRules = {
+                showMediaFolderGuide = false
+                openFolderGuideWithTips = false
+                showSafScannerRules = true
+            },
+            onToggleFolder = viewModel::toggleWatchedFolder,
+            onRemoveFolder = viewModel::removeWatchedFolder,
+            onScanNow = { viewModel.scanSafFoldersNow() },
+            onDismiss = {
+                showMediaFolderGuide = false
+                openFolderGuideWithTips = false
+            }
+        )
+    }
+
+    if (showSafScannerRules) {
+        SafScannerRulesSheet(
+            rules = settings.safScanRules,
+            onUpdateRules = viewModel::updateSafScanRules,
+            onDismiss = { showSafScannerRules = false }
+        )
+    }
+
+    pendingBackupExportUri?.let { uri ->
+        BackupPassphraseDialog(
+            isExport = true,
+            onDismiss = { pendingBackupExportUri = null },
+            onConfirm = { passphrase ->
+                pendingBackupExportUri = null
+                viewModel.exportEncryptedVault(uri, passphrase)
+            }
+        )
+    }
+
+    pendingBackupImportUri?.let { uri ->
+        BackupPassphraseDialog(
+            isExport = false,
+            onDismiss = { pendingBackupImportUri = null },
+            onConfirm = { passphrase ->
+                pendingBackupImportUri = null
+                viewModel.importEncryptedVault(uri, passphrase)
+            }
+        )
+    }
+}
+
+@Composable
+private fun EmptyDetailPane(totalMessages: Int) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(CircleShape)
+                    .background(OneUiBlueContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Forum,
+                    contentDescription = null,
+                    tint = OneUiBlue,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Select a conversation",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (totalMessages > 0) {
+                    "$totalMessages archived message(s) ready to inspect, search, or export."
+                } else {
+                    "Choose any chat on the left to inspect edit history, deleted messages, and media."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextTertiary,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

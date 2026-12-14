@@ -88,13 +88,20 @@
 
 ---
 
-## P3 — High-Value Features to Add Next
+## P3 — High-Value Features to Add Next (Completed)
 
-1. **Per-Chat Ignore/Blocklist & Automatic 2FA/OTP Filter**  
-   Allow muting noisy groups or private contacts from archiving, and automatically skip 2FA/OTP verification codes and banking alerts.
-2. **Thread Export, Encrypted Backup/Restore & Wipe Vault**  
-   Export individual threads as text/JSON/PDF, export/import password-encrypted local vault backups, and provide a **"Wipe Entire Vault"** option in Settings.
-3. **Optional Quiet Deletion/Edit Alerts**  
-   Opt-in local notification (requesting `POST_NOTIFICATIONS` on Android 13+) when a monitored chat message is deleted or edited.
-4. **Multi-Select Batch Actions & Tablet List-Detail Layout**  
-   Batch pin/delete in Chats and Media Vault, plus a canonical two-pane List-Detail view for Chats + Thread Detail on `Expanded` screens (tablets/foldables).
+### [x] 16. Per-Chat Ignore/Blocklist & Automatic 2FA/OTP Filter
+- **Files:** `app/src/main/java/com/example/data/local/Entities.kt`, `app/src/main/java/com/example/data/local/EchoVaultDatabase.kt`, `app/src/main/java/com/example/data/local/EchoVaultDao.kt`, `app/src/main/java/com/example/service/NotificationParser.kt`, `app/src/main/java/com/example/ui/screens/ThreadDetailScreen.kt`, `app/src/main/java/com/example/ui/components/VaultDialogs.kt`, `app/src/main/java/com/example/ui/screens/VaultSettingsScreen.kt`
+- **Status:** Implemented — upgraded Room to v3 (`MIGRATION_2_3`) with `ignored_conversations`, enforced blocklist checks inside `NotificationIngestionEngine.ingest()`, added mute/resume actions in Thread Detail and multi-select batch bar, and added a **Muted & Ignored Chats** manager in Vault Settings (alongside the P0 automatic 2FA/OTP filter).
+
+### [x] 17. Thread Export, Encrypted Backup/Restore & Wipe Vault
+- **Files:** `app/src/main/java/com/example/data/storage/VaultBackupCrypto.kt`, `app/src/main/java/com/example/data/storage/VaultBackupManager.kt`, `app/src/main/java/com/example/data/storage/VaultFileManager.kt`, `app/src/main/java/com/example/ui/components/VaultDialogs.kt`, `app/src/main/java/com/example/ui/screens/VaultSettingsScreen.kt`, `app/src/main/java/com/example/ui/EchoVaultRoot.kt`, `app/src/main/java/com/example/MainActivity.kt`
+- **Status:** Implemented — added per-thread `.txt` and `.json` export via SAF `CreateDocument`, passphrase-protected PBKDF2-HMAC-SHA256 + AES-256-GCM `.rewind` encrypted backup export and merge-safe restore, and **Wipe Entire Vault** with confirmation dialog (plus biometric verification when app lock is enabled).
+
+### [x] 18. Optional Quiet Deletion/Edit Alerts
+- **Files:** `app/src/main/AndroidManifest.xml`, `app/src/main/java/com/example/service/VaultAlertNotifier.kt`, `app/src/main/java/com/example/service/EchoNotificationListenerService.kt`, `app/src/main/java/com/example/data/prefs/VaultPreferences.kt`, `app/src/main/java/com/example/ui/screens/VaultSettingsScreen.kt`, `app/src/main/java/com/example/ui/EchoVaultRoot.kt`
+- **Status:** Implemented — added opt-in **Quiet Deletion & Edit Alerts** setting with runtime `POST_NOTIFICATIONS` permission flow on Android 13+, a silent `IMPORTANCE_LOW` notification channel, and live delete/edit event dispatch (skipping backfill notifications).
+
+### [x] 19. Multi-Select Batch Actions & Tablet List-Detail Layout
+- **Files:** `app/src/main/java/com/example/ui/screens/ChatsScreen.kt`, `app/src/main/java/com/example/ui/screens/MediaVaultScreen.kt`, `app/src/main/java/com/example/ui/screens/ThreadDetailScreen.kt`, `app/src/main/java/com/example/ui/EchoVaultRoot.kt`
+- **Status:** Implemented — added long-press multi-select batch bars with `BackHandler` exit for Chats (Select All, Pin/Unpin, Mute/Ignore, Delete) and Media Vault (Select All, Delete), plus a canonical two-pane List-Detail layout for Chats + Thread Detail on `Expanded` screens (`>= 840dp`).

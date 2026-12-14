@@ -150,45 +150,74 @@ fun StatusPill(
     textColor: Color,
     containerColor: Color,
     modifier: Modifier = Modifier,
-    showPulsingDot: Boolean = false
+    showPulsingDot: Boolean = false,
+    onClick: (() -> Unit)? = null
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = containerColor
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier,
+            shape = RoundedCornerShape(50),
+            color = containerColor
         ) {
-            if (showPulsingDot) {
-                val transition = rememberInfiniteTransition(label = "live_dot")
-                val dotAlpha by transition.animateFloat(
-                    initialValue = 0.35f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(900),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "dot_alpha"
-                )
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .alpha(dotAlpha)
-                        .clip(CircleShape)
-                        .background(textColor)
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            StatusPillContent(
+                label = label,
+                textColor = textColor,
+                showPulsingDot = showPulsingDot
             )
         }
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(50),
+            color = containerColor
+        ) {
+            StatusPillContent(
+                label = label,
+                textColor = textColor,
+                showPulsingDot = showPulsingDot
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusPillContent(
+    label: String,
+    textColor: Color,
+    showPulsingDot: Boolean
+) {
+    Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (showPulsingDot) {
+            val transition = rememberInfiniteTransition(label = "live_dot")
+            val dotAlpha by transition.animateFloat(
+                initialValue = 0.35f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(900),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "dot_alpha"
+            )
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .alpha(dotAlpha)
+                    .clip(CircleShape)
+                    .background(textColor)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -207,24 +236,32 @@ fun EditedPill(count: Int? = null) {
 @Composable
 fun ListenerStatusPill(
     hasAccess: Boolean,
-    isConnected: Boolean
+    isConnected: Boolean,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
 ) {
     when {
         hasAccess && isConnected -> StatusPill(
             label = "Live",
             textColor = LiveEmerald,
             containerColor = LiveContainer,
-            showPulsingDot = true
+            showPulsingDot = true,
+            onClick = onClick,
+            modifier = modifier
         )
         hasAccess -> StatusPill(
             label = "Standby",
             textColor = OneUiBlue,
-            containerColor = OneUiBlueContainer
+            containerColor = OneUiBlueContainer,
+            onClick = onClick,
+            modifier = modifier
         )
         else -> StatusPill(
-            label = "Access Off",
+            label = "Paused",
             textColor = DeletedCoral,
-            containerColor = DeletedContainer
+            containerColor = DeletedContainer,
+            onClick = onClick,
+            modifier = modifier
         )
     }
 }

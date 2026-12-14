@@ -134,6 +134,14 @@ class VaultFileManager(private val context: Context) {
         }
     }
 
+    suspend fun wipeAllVaultFiles() = withContext(Dispatchers.IO) {
+        listOf(avatarsDir, previewsDir, mediaVaultDir).forEach { dir ->
+            runCatching {
+                dir.listFiles()?.forEach { it.delete() }
+            }
+        }
+    }
+
     suspend fun computeStorageStats(): VaultStorageStats = withContext(Dispatchers.IO) {
         val dbFile = context.getDatabasePath(EchoVaultDatabase.DATABASE_NAME)
         val dbWal = File(dbFile.path + "-wal")
