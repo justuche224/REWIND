@@ -76,7 +76,7 @@ class MainActivity : FragmentActivity() {
                                 BiometricLockHelper.authenticate(
                                     activity = this,
                                     title = "Enable Biometric Lock",
-                                    subtitle = "Confirm your identity to protect EchoVault",
+                                    subtitle = "Confirm your identity to protect Rewind",
                                     onSuccess = {
                                         hasUnlockedThisSession = true
                                         viewModel.setBiometricLockEnabled(true)

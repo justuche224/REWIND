@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">EchoVault</string>
-    <string name="notification_listener_label">EchoVault Message Archive</string>
+    <string name="app_name">Rewind</string>
+    <string name="notification_listener_label">Rewind Message Archive</string>
     <string name="nav_chats">Chats</string>
     <string name="nav_media">Media</string>
     <string name="nav_apps">Apps</string>
@@ -11,8 +11,8 @@
     <string name="action_grant_access">Enable access</string>
     <string name="action_add_folder">Add folder</string>
     <string name="action_scan_now">Scan now</string>
-    <string name="action_unlock_vault">Unlock EchoVault</string>
-    <string name="biometric_prompt_title">Unlock EchoVault</string>
+    <string name="action_unlock_vault">Unlock Rewind</string>
+    <string name="biometric_prompt_title">Unlock Rewind</string>
     <string name="biometric_prompt_subtitle">Authenticate to view your private message archive</string>
     <string name="search_chats_hint">Search messages, people, or groups</string>
     <string name="search_apps_hint">Search installed apps</string>

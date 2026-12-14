@@ -122,7 +122,7 @@ fun ChatsScreen(
             ) {
                 Column {
                     Text(
-                        text = "EchoVault",
+                        text = "Rewind",
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -341,7 +341,7 @@ fun ChatsScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = if (!hasNotificationAccess) {
-                                "Grant Notification Access above so EchoVault can capture messages, preserve pre-edit text, and keep deleted chats."
+                                "Grant Notification Access above so Rewind can capture messages, preserve pre-edit text, and keep deleted chats."
                             } else if (uiState.searchQuery.isNotBlank() || uiState.activeFilter != ChatFilter.ALL) {
                                 "Try clearing your search or switching back to the All filter."
                             } else {
@@ -448,7 +448,7 @@ fun ChatsScreen(
             title = { Text("Remove conversation?") },
             text = {
                 Text(
-                    "All archived messages, revisions, and preview images in this thread will be permanently deleted from EchoVault.",
+                    "All archived messages, revisions, and preview images in this thread will be permanently deleted from Rewind.",
                     color = TextSecondary
                 )
             },
@@ -575,7 +575,7 @@ private fun SetupChecklistCard(
             ChecklistActionRow(
                 icon = Icons.Rounded.BatteryChargingFull,
                 title = "Keep Listener Awake",
-                subtitle = "Set EchoVault battery to Unrestricted on Samsung One UI",
+                subtitle = "Set Rewind battery to Unrestricted on Samsung One UI",
                 actionLabel = "Settings",
                 accent = LiveEmerald,
                 tag = "setup_battery_button",

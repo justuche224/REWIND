@@ -244,7 +244,7 @@ fun MediaVaultScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = if (activeTab == MediaTab.PREVIEWS) {
-                                "When a chat notification includes an image thumbnail, EchoVault saves a private copy here automatically."
+                                "When a chat notification includes an image thumbnail, Rewind saves a private copy here automatically."
                             } else {
                                 "Grant folder access via Android's Storage Access Framework (e.g., Pictures, Downloads, or accessible media folders) so new files are copied into your vault before deletion."
                             },
@@ -494,7 +494,7 @@ private fun MediaInspectorDialog(
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(4.dp))
-                    val originLabel = asset.appName ?: asset.folderName ?: "EchoVault"
+                    val originLabel = asset.appName ?: asset.folderName ?: "Rewind"
                     Text(
                         text = "$originLabel • ${VaultFormatters.formatBytes(asset.sizeBytes)} • ${VaultFormatters.formatFullDateTime(asset.capturedAt)}",
                         style = MaterialTheme.typography.labelSmall,

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/echovault_icon_fg_1797276793619"
+        android:drawable="@drawable/answer_rewind_icon_fg"
         android:gravity="center" />
 </layer-list>

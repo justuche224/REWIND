@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "EchoVault"
+rootProject.name = "Rewind"
 
 include(":app")

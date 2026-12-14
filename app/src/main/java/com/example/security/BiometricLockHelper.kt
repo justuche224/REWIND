@@ -27,7 +27,7 @@ object BiometricLockHelper {
 
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "Unlock EchoVault",
+        title: String = "Unlock Rewind",
         subtitle: String = "Authenticate to access your private message archive",
         onSuccess: () -> Unit,
         onFailure: (String?) -> Unit

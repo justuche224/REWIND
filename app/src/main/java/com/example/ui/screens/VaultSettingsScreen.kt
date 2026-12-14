@@ -168,7 +168,7 @@ fun VaultSettingsScreen(
                     icon = Icons.Rounded.BatteryChargingFull,
                     iconTint = OneUiBlue,
                     title = "Battery Optimization",
-                    subtitle = "Set EchoVault to Unrestricted so One UI won't sleep the listener",
+                    subtitle = "Set Rewind to Unrestricted so One UI won't sleep the listener",
                     tag = "settings_battery_row",
                     onClick = onOpenBatterySettings
                 )
@@ -199,7 +199,7 @@ fun VaultSettingsScreen(
                             color = TextSecondary
                         )
                         Text(
-                            text = "Pick folders like Pictures, Downloads, or accessible media directories to copy files into EchoVault before senders delete them.",
+                            text = "Pick folders like Pictures, Downloads, or accessible media directories to copy files into Rewind before senders delete them.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextTertiary
                         )
@@ -296,7 +296,7 @@ fun VaultSettingsScreen(
                     iconTint = OneUiBlue,
                     title = "Biometric App Lock",
                     subtitle = if (biometricAvailable) {
-                        "Require fingerprint, face, or device PIN to open EchoVault"
+                        "Require fingerprint, face, or device PIN to open Rewind"
                     } else {
                         "No screen lock or biometric enrolled on this device"
                     },
@@ -470,7 +470,7 @@ fun VaultSettingsScreen(
             title = { Text("Clear all $label?") },
             text = {
                 Text(
-                    "Stored files in EchoVault's private cache for $label will be deleted. Original files outside EchoVault are untouched.",
+                    "Stored files in Rewind's private cache for $label will be deleted. Original files outside Rewind are untouched.",
                     color = TextSecondary
                 )
             },
