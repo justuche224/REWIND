@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
@@ -62,9 +63,13 @@ import com.example.data.storage.VaultStorageStats
 import com.example.ui.components.ListenerStatusPill
 import com.example.ui.components.OneUiGroupCard
 import com.example.ui.components.SectionLabel
+import com.example.ui.components.StatusPill
 import com.example.ui.components.VaultFormatters
+import com.example.ui.components.rememberIs24HourFormat
 import com.example.ui.theme.DeletedCoral
 import com.example.ui.theme.EditedAmber
+import com.example.ui.theme.EditedContainer
+import com.example.ui.theme.LiveContainer
 import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.MediaViolet
 import com.example.ui.theme.OneUiBlue
@@ -80,6 +85,7 @@ fun VaultSettingsScreen(
     settings: VaultSettings,
     hasNotificationAccess: Boolean,
     isListenerConnected: Boolean,
+    isBatteryUnrestricted: Boolean,
     biometricAvailable: Boolean,
     watchedFolders: List<WatchedFolderEntity>,
     storageStats: VaultStorageStats,
@@ -94,12 +100,14 @@ fun VaultSettingsScreen(
     onToggleBiometricLock: (Boolean) -> Unit,
     onSelectLockTimeout: (Int) -> Unit,
     onToggleFlagSecure: (Boolean) -> Unit,
+    onToggleSkipOtp: (Boolean) -> Unit,
     onSelectRetentionDays: (Int) -> Unit,
     onRunCleanupNow: () -> Unit,
     onClearMediaSource: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var clearConfirmSource by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val is24Hour = rememberIs24HourFormat()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -118,7 +126,7 @@ fun VaultSettingsScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "100% on-device encrypted storage • No cloud sync",
+                    text = "100% private on-device storage • No cloud sync or backup",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -164,14 +172,40 @@ fun VaultSettingsScreen(
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.BatteryChargingFull,
-                    iconTint = OneUiBlue,
-                    title = "Battery Optimization",
-                    subtitle = "Set Rewind to Unrestricted so One UI won't sleep the listener",
-                    tag = "settings_battery_row",
-                    onClick = onOpenBatterySettings
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenBatterySettings)
+                        .padding(horizontal = 16.dp, vertical = 15.dp)
+                        .testTag("settings_battery_row"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BatteryChargingFull,
+                        contentDescription = null,
+                        tint = if (isBatteryUnrestricted) LiveEmerald else OneUiBlue,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Battery Optimization", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (isBatteryUnrestricted) {
+                                "Unrestricted — background listener stays awake"
+                            } else {
+                                "Set Rewind to Unrestricted so One UI won't sleep the listener"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    StatusPill(
+                        label = if (isBatteryUnrestricted) "Unrestricted" else "Optimized",
+                        textColor = if (isBatteryUnrestricted) LiveEmerald else EditedAmber,
+                        containerColor = if (isBatteryUnrestricted) LiveContainer else EditedContainer
+                    )
+                }
             }
         }
 
@@ -227,7 +261,7 @@ fun VaultSettingsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${folder.filesBackedUpCount} copied • Last scan: ${VaultFormatters.formatFullDateTime(folder.lastScannedAt)}",
+                                    text = "${folder.filesBackedUpCount} copied • Last scan: ${VaultFormatters.formatFullDateTime(folder.lastScannedAt, is24Hour)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextTertiary
                                 )
@@ -346,6 +380,18 @@ fun VaultSettingsScreen(
                     onCheckedChange = onToggleFlagSecure,
                     tag = "settings_flag_secure_switch"
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Password,
+                    iconTint = LiveEmerald,
+                    title = "Skip 2FA & OTP Codes",
+                    subtitle = "Automatically ignore one-time passcodes and verification codes from notifications",
+                    checked = settings.skipOtpMessages,
+                    onCheckedChange = onToggleSkipOtp,
+                    tag = "settings_skip_otp_switch"
+                )
             }
         }
 
@@ -396,7 +442,7 @@ fun VaultSettingsScreen(
                         Column {
                             Text("Automatic History Retention", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Daily WorkManager cleanup • Last run: ${VaultFormatters.formatFullDateTime(settings.lastCleanupAt)}",
+                                text = "Daily WorkManager cleanup • Last run: ${VaultFormatters.formatFullDateTime(settings.lastCleanupAt, is24Hour)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextTertiary
                             )

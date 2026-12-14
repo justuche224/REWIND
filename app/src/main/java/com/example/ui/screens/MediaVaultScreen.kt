@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,8 +14,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -29,7 +32,9 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VideoFile
@@ -67,6 +72,9 @@ import com.example.data.local.WatchedFolderEntity
 import com.example.ui.MediaTab
 import com.example.ui.components.OneUiGroupCard
 import com.example.ui.components.VaultFormatters
+import com.example.ui.components.ZoomableVaultImage
+import com.example.ui.components.rememberIs24HourFormat
+import com.example.ui.components.rememberVideoThumbnailBitmap
 import com.example.ui.theme.DeletedCoral
 import com.example.ui.theme.MediaContainer
 import com.example.ui.theme.MediaViolet
@@ -89,6 +97,7 @@ fun MediaVaultScreen(
     onPickSafFolder: () -> Unit,
     onScanNow: () -> Unit,
     onShareMedia: (MediaAssetEntity) -> Unit,
+    onOpenMediaExternal: (MediaAssetEntity) -> Unit,
     onDeleteMedia: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -290,6 +299,7 @@ fun MediaVaultScreen(
             asset = asset,
             onDismiss = { inspectedAsset = null },
             onShare = { onShareMedia(asset) },
+            onOpenExternal = { onOpenMediaExternal(asset) },
             onDelete = {
                 onDeleteMedia(asset.id)
                 inspectedAsset = null
@@ -305,6 +315,7 @@ private fun MediaTile(
 ) {
     val context = LocalContext.current
     val isImage = asset.mimeType.startsWith("image/")
+    val isVideo = asset.mimeType.startsWith("video/")
 
     Surface(
         modifier = Modifier
@@ -318,43 +329,86 @@ private fun MediaTile(
         border = BorderStroke(1.dp, OneUiDivider)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            if (isImage) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(File(asset.vaultFilePath))
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = asset.fileName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                val icon = when {
-                    asset.mimeType.startsWith("video/") -> Icons.Rounded.VideoFile
-                    asset.mimeType.startsWith("audio/") -> Icons.Rounded.AudioFile
-                    else -> Icons.Rounded.Description
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Icon(
-                        imageVector = icon,
+            when {
+                isImage -> {
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(File(asset.vaultFilePath))
+                            .crossfade(true)
+                            .build(),
                         contentDescription = asset.fileName,
-                        tint = MediaViolet,
-                        modifier = Modifier.size(34.dp)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = asset.fileName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                }
+
+                isVideo -> {
+                    val thumb = rememberVideoThumbnailBitmap(asset.vaultFilePath)
+                    if (thumb != null) {
+                        Image(
+                            bitmap = thumb,
+                            contentDescription = asset.fileName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VideoFile,
+                                contentDescription = asset.fileName,
+                                tint = MediaViolet,
+                                modifier = Modifier.size(34.dp)
+                            )
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Video file",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                else -> {
+                    val icon = if (asset.mimeType.startsWith("audio/")) {
+                        Icons.Rounded.AudioFile
+                    } else {
+                        Icons.Rounded.Description
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = asset.fileName,
+                            tint = MediaViolet,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = asset.fileName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -387,14 +441,16 @@ private fun MediaInspectorDialog(
     asset: MediaAssetEntity,
     onDismiss: () -> Unit,
     onShare: () -> Unit,
+    onOpenExternal: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val context = LocalContext.current
+    val is24Hour = rememberIs24HourFormat()
     val isImage = asset.mimeType.startsWith("image/")
+    val isVideo = asset.mimeType.startsWith("video/")
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
         Box(
             modifier = Modifier
@@ -402,48 +458,108 @@ private fun MediaInspectorDialog(
                 .background(Color.Black.copy(alpha = 0.96f))
         ) {
             if (isImage) {
-                AsyncImage(
-                    model = ImageRequest.Builder(context)
-                        .data(File(asset.vaultFilePath))
-                        .crossfade(true)
-                        .build(),
+                ZoomableVaultImage(
+                    filePath = asset.vaultFilePath,
                     contentDescription = asset.fileName,
-                    contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 64.dp, bottom = 110.dp, start = 16.dp, end = 16.dp)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(top = 60.dp, bottom = 104.dp, start = 12.dp, end = 12.dp)
                 )
             } else {
+                val videoThumb = if (isVideo) rememberVideoThumbnailBitmap(asset.vaultFilePath) else null
                 Column(
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = null,
-                        tint = MediaViolet,
-                        modifier = Modifier.size(72.dp)
-                    )
-                    Spacer(Modifier.height(12.dp))
+                    if (videoThumb != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(onClick = onOpenExternal),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Image(
+                                bitmap = videoThumb,
+                                contentDescription = asset.fileName,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.7f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Play video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        val icon = when {
+                            isVideo -> Icons.Rounded.VideoFile
+                            asset.mimeType.startsWith("audio/") -> Icons.Rounded.AudioFile
+                            else -> Icons.Rounded.Description
+                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MediaViolet,
+                            modifier = Modifier.size(72.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
                     Text(
                         text = asset.fileName,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = "${asset.mimeType} • ${VaultFormatters.formatBytes(asset.sizeBytes)}",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary
                     )
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = onOpenExternal,
+                        shape = RoundedCornerShape(50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = OneUiBlue,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier.testTag("media_inspector_open_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open with App")
+                    }
                 }
             }
 
-            // Top bar
+            // Top bar with safe-area status bar insets
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -457,6 +573,14 @@ private fun MediaInspectorDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    IconButton(
+                        onClick = onOpenExternal,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(OneUiCardElevated.copy(alpha = 0.85f))
+                    ) {
+                        Icon(Icons.Rounded.OpenInNew, contentDescription = "Open with external app", tint = Color.White)
+                    }
                     IconButton(
                         onClick = onShare,
                         modifier = Modifier
@@ -476,11 +600,12 @@ private fun MediaInspectorDialog(
                 }
             }
 
-            // Bottom metadata sheet
+            // Bottom metadata sheet with safe-area navigation bar insets
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
                     .padding(16.dp),
                 shape = RoundedCornerShape(22.dp),
                 color = OneUiCardElevated.copy(alpha = 0.94f),
@@ -496,7 +621,7 @@ private fun MediaInspectorDialog(
                     Spacer(Modifier.height(4.dp))
                     val originLabel = asset.appName ?: asset.folderName ?: "Rewind"
                     Text(
-                        text = "$originLabel • ${VaultFormatters.formatBytes(asset.sizeBytes)} • ${VaultFormatters.formatFullDateTime(asset.capturedAt)}",
+                        text = "$originLabel • ${VaultFormatters.formatBytes(asset.sizeBytes)} • ${VaultFormatters.formatFullDateTime(asset.capturedAt, is24Hour)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )

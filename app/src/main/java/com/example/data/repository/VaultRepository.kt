@@ -45,6 +45,13 @@ class VaultRepository(
             "jp.naver.line.android",
             "com.tencent.mm"
         )
+
+        fun escapeLikeQuery(raw: String): String {
+            return raw
+                .replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+        }
     }
 
     val conversations: Flow<List<ConversationEntity>> = dao.observeConversations()
@@ -63,7 +70,7 @@ class VaultRepository(
         dao.observeMessagesWithRevisions(conversationId)
 
     fun observeMatchingConversationIds(query: String): Flow<List<Long>> =
-        dao.observeMatchingConversationIds(query)
+        dao.observeMatchingConversationIds(escapeLikeQuery(query))
 
     suspend fun syncInstalledApps() = withContext(Dispatchers.IO) {
         val pm = context.packageManager
@@ -97,6 +104,7 @@ class VaultRepository(
             discovered.forEach { app ->
                 dao.updateAppLabel(app.packageName, app.appLabel)
             }
+            dao.deleteUninstalledAppsWithoutHistory(discovered.map { it.packageName })
         }
     }
 
@@ -109,43 +117,37 @@ class VaultRepository(
     }
 
     suspend fun deleteConversation(conversationId: Long) = withContext(Dispatchers.IO) {
-        val previewPaths = dao.getPreviewPathsForConversation(conversationId)
-        dao.deleteConversationById(conversationId)
-        previewPaths.forEach { fileManager.deleteFileQuietly(it) }
+        val safePaths = dao.deleteConversationAtomic(conversationId)
+        safePaths.forEach { fileManager.deleteFileQuietly(it) }
         pruneUnusedAvatars()
     }
 
     suspend fun deleteMediaAsset(id: Long) = withContext(Dispatchers.IO) {
-        val asset = dao.getMediaAssetById(id) ?: return@withContext
-        dao.deleteMediaAssetById(id)
-        fileManager.deleteFileQuietly(asset.vaultFilePath)
+        val safePath = dao.deleteMediaAssetAtomic(id)
+        if (safePath != null) {
+            fileManager.deleteFileQuietly(safePath)
+        }
     }
 
     suspend fun clearMediaCache(source: String): Int = withContext(Dispatchers.IO) {
-        val paths = dao.getMediaPathsBySource(source)
-        val deletedRows = dao.deleteMediaBySource(source)
-        paths.forEach { fileManager.deleteFileQuietly(it) }
-        deletedRows
+        val result = dao.clearMediaBySourceAtomic(source)
+        result.pathsToDelete.forEach { fileManager.deleteFileQuietly(it) }
+        result.removedCount
     }
 
-    suspend fun addWatchedFolder(treeUri: String, displayName: String) {
-        dao.upsertWatchedFolder(
-            WatchedFolderEntity(
-                treeUri = treeUri,
-                displayName = displayName,
-                lastScannedAt = 0L,
-                filesBackedUpCount = 0,
-                isEnabled = true
-            )
-        )
+    suspend fun addWatchedFolder(treeUri: String, displayName: String) = withContext(Dispatchers.IO) {
+        dao.addOrReactivateWatchedFolder(treeUri, displayName)
+        syncSafPeriodicSchedule()
     }
 
-    suspend fun setWatchedFolderEnabled(treeUri: String, enabled: Boolean) {
+    suspend fun setWatchedFolderEnabled(treeUri: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         dao.setWatchedFolderEnabled(treeUri, enabled)
+        syncSafPeriodicSchedule()
     }
 
-    suspend fun removeWatchedFolder(treeUri: String) {
+    suspend fun removeWatchedFolder(treeUri: String) = withContext(Dispatchers.IO) {
         dao.deleteWatchedFolder(treeUri)
+        syncSafPeriodicSchedule()
     }
 
     suspend fun runCleanupNow(): Int = withContext(Dispatchers.IO) {
@@ -155,19 +157,19 @@ class VaultRepository(
             return@withContext 0
         }
         val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(prefs.retentionDays.toLong())
-        val expiredPreviews = dao.getExpiredPreviewPaths(cutoff)
-        val expiredMedia = dao.getExpiredMediaPaths(cutoff)
-        val deletedMsgs = dao.deleteExpiredMessages(cutoff)
-        val deletedMedia = dao.deleteExpiredMediaAssets(cutoff)
-        dao.deleteEmptyConversations()
-
-        (expiredPreviews + expiredMedia).forEach { fileManager.deleteFileQuietly(it) }
+        val result = dao.runRetentionCleanupAtomic(cutoff)
+        result.pathsToDelete.forEach { fileManager.deleteFileQuietly(it) }
         pruneUnusedAvatars()
         preferences.recordLastCleanupAt(System.currentTimeMillis())
-        deletedMsgs + deletedMedia
+        result.removedCount
     }
 
     suspend fun computeStorageStats(): VaultStorageStats = fileManager.computeStorageStats()
+
+    private suspend fun syncSafPeriodicSchedule() {
+        val hasEnabled = dao.getEnabledWatchedFolders().isNotEmpty()
+        com.example.worker.WorkScheduler.syncPeriodicSafSchedule(context, hasEnabled)
+    }
 
     private suspend fun pruneUnusedAvatars() {
         val referenced = (dao.getAllReferencedConversationAvatars() + dao.getAllReferencedSenderAvatars()).toSet()

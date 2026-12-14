@@ -45,9 +45,10 @@ class EchoVaultApp : Application() {
         )
 
         WorkScheduler.schedulePeriodicCleanup(this)
-        WorkScheduler.schedulePeriodicSafSync(this)
 
         appScope.launch {
+            val hasEnabledFolders = database.dao().getEnabledWatchedFolders().isNotEmpty()
+            WorkScheduler.syncPeriodicSafSchedule(this@EchoVaultApp, hasEnabledFolders)
             repository.syncInstalledApps()
         }
     }

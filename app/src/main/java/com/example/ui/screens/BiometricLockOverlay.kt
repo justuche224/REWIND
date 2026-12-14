@@ -27,8 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.OneUiBlue
 import com.example.ui.theme.OneUiBlueContainer
@@ -117,7 +119,7 @@ fun BiometricLockOverlay(
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.size(8.dp))
-                Text("Unlock Rewind", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.action_unlock_vault), style = MaterialTheme.typography.labelLarge)
             }
         }
     }

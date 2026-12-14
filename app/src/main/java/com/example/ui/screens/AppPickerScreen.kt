@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.MonitoredAppEntity
 import com.example.ui.components.AppIconImage
 import com.example.ui.components.OneUiGroupCard
+import com.example.ui.components.OneUiGroupedListItem
 import com.example.ui.components.SectionLabel
 import com.example.ui.theme.OneUiBlue
 import com.example.ui.theme.OneUiBlueContainer
@@ -91,13 +93,13 @@ fun AppPickerScreen(
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.Top
     ) {
         item(key = "apps_header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp, start = 4.dp),
+                    .padding(top = 8.dp, bottom = 14.dp, start = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -132,6 +134,7 @@ fun AppPickerScreen(
                 onValueChange = onSearchChange,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(bottom = 12.dp)
                     .testTag("apps_search_input"),
                 placeholder = {
                     Text(
@@ -163,7 +166,10 @@ fun AppPickerScreen(
         }
 
         item(key = "apps_filter_row") {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(
+                modifier = Modifier.padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(AppListFilter.entries) { entry ->
                     val selected = filter == entry
                     FilterChip(
@@ -192,20 +198,19 @@ fun AppPickerScreen(
             item(key = "messaging_header") {
                 SectionLabel("Messaging Apps")
             }
-            item(key = "messaging_group") {
-                OneUiGroupCard {
-                    messagingApps.forEachIndexed { idx, app ->
-                        MonitoredAppRow(
-                            app = app,
-                            onToggle = { onToggleApp(app.packageName, it) }
-                        )
-                        if (idx < messagingApps.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 70.dp, end = 16.dp),
-                                color = OneUiDivider
-                            )
-                        }
-                    }
+            itemsIndexed(
+                items = messagingApps,
+                key = { _, app -> "msg_${app.packageName}" }
+            ) { idx, app ->
+                OneUiGroupedListItem(
+                    index = idx,
+                    totalCount = messagingApps.size,
+                    dividerStartPadding = 70.dp
+                ) {
+                    MonitoredAppRow(
+                        app = app,
+                        onToggle = { onToggleApp(app.packageName, it) }
+                    )
                 }
             }
         }
@@ -214,20 +219,19 @@ fun AppPickerScreen(
             item(key = "other_header") {
                 SectionLabel("Other Installed Apps")
             }
-            item(key = "other_group") {
-                OneUiGroupCard {
-                    otherApps.forEachIndexed { idx, app ->
-                        MonitoredAppRow(
-                            app = app,
-                            onToggle = { onToggleApp(app.packageName, it) }
-                        )
-                        if (idx < otherApps.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 70.dp, end = 16.dp),
-                                color = OneUiDivider
-                            )
-                        }
-                    }
+            itemsIndexed(
+                items = otherApps,
+                key = { _, app -> "other_${app.packageName}" }
+            ) { idx, app ->
+                OneUiGroupedListItem(
+                    index = idx,
+                    totalCount = otherApps.size,
+                    dividerStartPadding = 70.dp
+                ) {
+                    MonitoredAppRow(
+                        app = app,
+                        onToggle = { onToggleApp(app.packageName, it) }
+                    )
                 }
             }
         }

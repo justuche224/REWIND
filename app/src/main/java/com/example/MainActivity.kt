@@ -7,26 +7,25 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.security.BiometricLockHelper
 import com.example.ui.EchoVaultRoot
 import com.example.ui.EchoVaultViewModel
 import com.example.ui.screens.BiometricLockOverlay
+import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.EchoVaultTheme
 
 class MainActivity : FragmentActivity() {
 
     private val viewModel: EchoVaultViewModel by viewModels()
-
-    private var isVaultLocked by mutableStateOf(false)
-    private var lockErrorMessage by mutableStateOf<String?>(null)
-    private var lastBackgroundedAt: Long = 0L
-    private var hasUnlockedThisSession: Boolean = false
+    private var promptInFlight: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,63 +35,100 @@ class MainActivity : FragmentActivity() {
         )
 
         setContent {
-            val settings by viewModel.vaultSettings.collectAsStateWithLifecycle()
+            val loadedSettings by viewModel.loadedVaultSettings.collectAsStateWithLifecycle()
+            val isVaultLocked by viewModel.isVaultLocked.collectAsStateWithLifecycle()
+            val lockErrorMessage by viewModel.lockErrorMessage.collectAsStateWithLifecycle()
             val biometricAvailable = BiometricLockHelper.canAuthenticate(this)
 
-            // Sync FLAG_SECURE window protection with user preference
-            LaunchedEffect(settings.flagSecureEnabled) {
-                if (settings.flagSecureEnabled) {
+            // Sync FLAG_SECURE window protection with user preference and locked state
+            LaunchedEffect(loadedSettings?.flagSecureEnabled, isVaultLocked) {
+                val shouldSecure = (loadedSettings?.flagSecureEnabled == true) || isVaultLocked
+                if (shouldSecure) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
                     window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 }
             }
 
-            // Lock on cold launch if biometric lock is enabled
-            LaunchedEffect(settings.biometricLockEnabled) {
-                if (settings.biometricLockEnabled && !hasUnlockedThisSession && biometricAvailable) {
-                    isVaultLocked = true
+            // Evaluate lock once DataStore preferences finish loading (prevents cold-launch flash)
+            LaunchedEffect(loadedSettings?.biometricLockEnabled) {
+                if (loadedSettings != null && viewModel.evaluateLockState(biometricAvailable)) {
                     triggerBiometricPrompt()
-                } else if (!settings.biometricLockEnabled) {
-                    isVaultLocked = false
                 }
             }
 
             EchoVaultTheme {
-                if (isVaultLocked && settings.biometricLockEnabled) {
-                    BiometricLockOverlay(
-                        errorMessage = lockErrorMessage,
-                        onUnlockClick = { triggerBiometricPrompt() }
+                val settings = loadedSettings
+                val mustLock = settings != null && (
+                    isVaultLocked ||
+                        (settings.biometricLockEnabled && !viewModel.hasUnlockedThisSession && biometricAvailable)
                     )
-                } else {
-                    EchoVaultRoot(
-                        viewModel = viewModel,
-                        biometricAvailable = biometricAvailable,
-                        onRequestBiometricEnable = { enable ->
-                            if (!enable) {
-                                viewModel.setBiometricLockEnabled(false)
-                                isVaultLocked = false
-                            } else if (biometricAvailable) {
-                                BiometricLockHelper.authenticate(
-                                    activity = this,
-                                    title = "Enable Biometric Lock",
-                                    subtitle = "Confirm your identity to protect Rewind",
-                                    onSuccess = {
-                                        hasUnlockedThisSession = true
-                                        viewModel.setBiometricLockEnabled(true)
-                                        viewModel.showMessage("Biometric lock enabled")
-                                    },
-                                    onFailure = { msg ->
-                                        if (!msg.isNullOrBlank()) {
-                                            viewModel.showMessage(msg)
-                                        }
+
+                when {
+                    settings == null -> {
+                        // Hold pitch-black AMOLED splash until preferences load so private chats never flash
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(AmoledBlack)
+                        )
+                    }
+
+                    mustLock -> {
+                        BiometricLockOverlay(
+                            errorMessage = lockErrorMessage,
+                            onUnlockClick = { triggerBiometricPrompt() }
+                        )
+                    }
+
+                    else -> {
+                        EchoVaultRoot(
+                            viewModel = viewModel,
+                            biometricAvailable = biometricAvailable,
+                            onRequestBiometricEnable = { enable ->
+                                if (!enable) {
+                                    if (biometricAvailable) {
+                                        BiometricLockHelper.authenticate(
+                                            activity = this,
+                                            title = "Disable Biometric Lock",
+                                            subtitle = "Confirm your identity to turn off app lock",
+                                            onSuccess = {
+                                                viewModel.setBiometricLockEnabled(false)
+                                                viewModel.onVaultLockDisabled()
+                                                viewModel.showMessage("Biometric lock disabled")
+                                            },
+                                            onFailure = { msg ->
+                                                if (!msg.isNullOrBlank()) {
+                                                    viewModel.showMessage(msg)
+                                                }
+                                            }
+                                        )
+                                    } else {
+                                        viewModel.setBiometricLockEnabled(false)
+                                        viewModel.onVaultLockDisabled()
                                     }
-                                )
-                            } else {
-                                viewModel.showMessage("Set up a fingerprint, face unlock, or screen lock in Android Settings first")
+                                } else if (biometricAvailable) {
+                                    BiometricLockHelper.authenticate(
+                                        activity = this,
+                                        title = "Enable Biometric Lock",
+                                        subtitle = "Confirm your identity to protect Rewind",
+                                        onSuccess = {
+                                            viewModel.onVaultUnlocked()
+                                            viewModel.setBiometricLockEnabled(true)
+                                            viewModel.showMessage("Biometric lock enabled")
+                                        },
+                                        onFailure = { msg ->
+                                            if (!msg.isNullOrBlank()) {
+                                                viewModel.showMessage(msg)
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    viewModel.showMessage("Set up a fingerprint, face unlock, or screen lock in Android Settings first")
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -101,34 +137,31 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.refreshSystemStatus()
-        val settings = viewModel.vaultSettings.value
-        if (settings.biometricLockEnabled && lastBackgroundedAt > 0L) {
-            val elapsedSeconds = (System.currentTimeMillis() - lastBackgroundedAt) / 1000L
-            if (elapsedSeconds >= settings.autoLockTimeoutSeconds && BiometricLockHelper.canAuthenticate(this)) {
-                isVaultLocked = true
-                triggerBiometricPrompt()
-            }
+        if (viewModel.evaluateLockState(BiometricLockHelper.canAuthenticate(this))) {
+            triggerBiometricPrompt()
         }
     }
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
-            lastBackgroundedAt = System.currentTimeMillis()
+            viewModel.onAppBackgrounded()
         }
     }
 
     private fun triggerBiometricPrompt() {
-        lockErrorMessage = null
+        if (promptInFlight) return
+        promptInFlight = true
+        viewModel.onVaultLockError(null)
         BiometricLockHelper.authenticate(
             activity = this,
             onSuccess = {
-                hasUnlockedThisSession = true
-                isVaultLocked = false
-                lockErrorMessage = null
+                promptInFlight = false
+                viewModel.onVaultUnlocked()
             },
             onFailure = { msg ->
-                lockErrorMessage = msg
+                promptInFlight = false
+                viewModel.onVaultLockError(msg)
             }
         )
     }

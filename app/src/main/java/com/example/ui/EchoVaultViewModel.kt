@@ -1,8 +1,10 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.PowerManager
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,14 +18,18 @@ import com.example.data.prefs.VaultSettings
 import com.example.data.storage.VaultStorageStats
 import com.example.service.EchoNotificationListenerService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -63,6 +69,9 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     val hasNotificationAccess: StateFlow<Boolean> = _hasNotificationAccess.asStateFlow()
     val isListenerConnected: StateFlow<Boolean> = EchoNotificationListenerService.isConnected
 
+    private val _isBatteryUnrestricted = MutableStateFlow(checkBatteryUnrestricted(application))
+    val isBatteryUnrestricted: StateFlow<Boolean> = _isBatteryUnrestricted.asStateFlow()
+
     // Snackbar feedback
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
@@ -72,17 +81,18 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private val _chatFilter = MutableStateFlow(ChatFilter.ALL)
     private val _selectedAppPackage = MutableStateFlow<String?>(null)
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val matchingConversationIdsFlow: Flow<Set<Long>?> = _chatSearchQuery.flatMapLatest { q ->
-        val trimmed = q.trim()
-        if (trimmed.isEmpty()) {
-            flowOf(null)
-        } else {
-            repository.observeMatchingConversationIds(trimmed).let { flow ->
-                combine(flow, flowOf(Unit)) { ids, _ -> ids.toSet() }
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    private val matchingConversationIdsFlow: Flow<Set<Long>?> = _chatSearchQuery
+        .map { it.trim() }
+        .distinctUntilChanged()
+        .debounce { query -> if (query.isEmpty()) 0L else 200L }
+        .flatMapLatest { trimmed ->
+            if (trimmed.isEmpty()) {
+                flowOf(null)
+            } else {
+                repository.observeMatchingConversationIds(trimmed).map { it.toSet() }
             }
         }
-    }
 
     val chatsUiState: StateFlow<ChatsUiState> = combine(
         repository.conversations,
@@ -160,8 +170,23 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     val watchedFolders: StateFlow<List<WatchedFolderEntity>> = repository.watchedFolders
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val loadedVaultSettings: StateFlow<VaultSettings?> = repository.settings
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     val vaultSettings: StateFlow<VaultSettings> = repository.settings
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), VaultSettings())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, VaultSettings())
+
+    // Biometric lock session state (survives configuration changes)
+    private val _isVaultLocked = MutableStateFlow(false)
+    val isVaultLocked: StateFlow<Boolean> = _isVaultLocked.asStateFlow()
+
+    private val _lockErrorMessage = MutableStateFlow<String?>(null)
+    val lockErrorMessage: StateFlow<String?> = _lockErrorMessage.asStateFlow()
+
+    var hasUnlockedThisSession: Boolean = false
+        private set
+    private var lastBackgroundedAt: Long = 0L
+    private var suppressNextAutoLock: Boolean = false
 
     private val _storageStats = MutableStateFlow(VaultStorageStats())
     val storageStats: StateFlow<VaultStorageStats> = _storageStats.asStateFlow()
@@ -173,10 +198,18 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshSystemStatus() {
         val granted = EchoNotificationListenerService.isNotificationAccessGranted(app)
         _hasNotificationAccess.value = granted
+        _isBatteryUnrestricted.value = checkBatteryUnrestricted(app)
         if (granted && !EchoNotificationListenerService.isConnected.value) {
             EchoNotificationListenerService.requestRebindIfPermitted(app)
         }
         refreshStorageStats()
+    }
+
+    private fun checkBatteryUnrestricted(context: Context): Boolean {
+        return runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+        }.getOrDefault(false)
     }
 
     fun refreshStorageStats() {
@@ -191,6 +224,71 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun showMessage(msg: String) {
         _snackbarMessage.value = msg
+    }
+
+    // ---- Biometric Session Lifecycle ----
+
+    fun markExternalLauncherStarted() {
+        suppressNextAutoLock = true
+    }
+
+    fun onAppBackgrounded() {
+        lastBackgroundedAt = System.currentTimeMillis()
+    }
+
+    fun onVaultUnlocked() {
+        hasUnlockedThisSession = true
+        _isVaultLocked.value = false
+        _lockErrorMessage.value = null
+        lastBackgroundedAt = 0L
+        suppressNextAutoLock = false
+    }
+
+    fun onVaultLockError(message: String?) {
+        _lockErrorMessage.value = message
+    }
+
+    fun onVaultLockDisabled() {
+        _isVaultLocked.value = false
+        _lockErrorMessage.value = null
+        lastBackgroundedAt = 0L
+        suppressNextAutoLock = false
+    }
+
+    fun evaluateLockState(biometricAvailable: Boolean): Boolean {
+        val settings = loadedVaultSettings.value ?: return false
+        if (!settings.biometricLockEnabled || !biometricAvailable) {
+            _isVaultLocked.value = false
+            suppressNextAutoLock = false
+            lastBackgroundedAt = 0L
+            return false
+        }
+
+        if (!hasUnlockedThisSession) {
+            _isVaultLocked.value = true
+            return true
+        }
+
+        val backgroundedAt = lastBackgroundedAt
+        lastBackgroundedAt = 0L
+
+        if (suppressNextAutoLock) {
+            suppressNextAutoLock = false
+            val elapsed = if (backgroundedAt > 0L) (System.currentTimeMillis() - backgroundedAt) / 1000L else 0L
+            if (elapsed < 120L) {
+                return false
+            }
+        }
+
+        if (backgroundedAt > 0L) {
+            val elapsedSeconds = (System.currentTimeMillis() - backgroundedAt) / 1000L
+            if (elapsedSeconds >= settings.autoLockTimeoutSeconds) {
+                _isVaultLocked.value = true
+                return true
+            }
+        }
+
+        return _isVaultLocked.value
     }
 
     // ---- Chats & Thread ----
@@ -329,6 +427,12 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun setFlagSecureEnabled(enabled: Boolean) {
         viewModelScope.launch {
             repository.preferences.setFlagSecureEnabled(enabled)
+        }
+    }
+
+    fun setSkipOtpMessages(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.preferences.setSkipOtpMessages(enabled)
         }
     }
 
