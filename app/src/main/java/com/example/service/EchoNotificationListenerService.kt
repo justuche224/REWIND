@@ -28,6 +28,14 @@ class EchoNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         _isConnected.value = true
+        // Backfill unread active notifications already sitting in the shade
+        serviceScope.launch {
+            val active = runCatching { activeNotifications }.getOrNull().orEmpty()
+                .sortedBy { it.postTime }
+            for (sbn in active) {
+                ingestStatusBarNotification(sbn = sbn, allowAutoSafScan = false)
+            }
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -37,43 +45,54 @@ class EchoNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        serviceScope.launch {
+            ingestStatusBarNotification(sbn = sbn, allowAutoSafScan = true)
+        }
+    }
+
+    private suspend fun ingestStatusBarNotification(
+        sbn: StatusBarNotification,
+        allowAutoSafScan: Boolean
+    ) {
         val pkg = sbn.packageName ?: return
         if (pkg == applicationContext.packageName) return
 
         val app = applicationContext as? EchoVaultApp ?: return
-        serviceScope.launch {
-            val dao = app.database.dao()
-            var monitored = dao.getMonitoredApp(pkg)
-            if (monitored == null) {
-                val isMessaging = pkg in VaultRepository.DEFAULT_MESSAGING_PACKAGES
-                val label = resolveAppLabel(pkg)
-                monitored = MonitoredAppEntity(
-                    packageName = pkg,
-                    appLabel = label,
-                    isMessagingDefault = isMessaging,
-                    isEnabled = isMessaging,
-                    capturedCount = 0
-                )
-                dao.insertMonitoredApps(listOf(monitored))
-            }
-
-            if (!monitored.isEnabled) return@launch
-
-            val engine = NotificationIngestionEngine(
-                context = applicationContext,
-                dao = dao,
-                fileManager = app.fileManager
+        val dao = app.database.dao()
+        var monitored = dao.getMonitoredApp(pkg)
+        if (monitored == null) {
+            val isMessaging = pkg in VaultRepository.DEFAULT_MESSAGING_PACKAGES
+            val label = resolveAppLabel(pkg)
+            monitored = MonitoredAppEntity(
+                packageName = pkg,
+                appLabel = label,
+                isMessagingDefault = isMessaging,
+                isEnabled = isMessaging,
+                capturedCount = 0
             )
-            val payload = engine.parseNotification(sbn, monitored.appLabel) ?: return@launch
-            val saved = engine.ingest(payload)
+            dao.insertMonitoredApps(listOf(monitored))
+        }
 
-            if (saved && payload.indicatesMediaAttachment) {
-                val prefs = app.preferences.getSettings()
-                val now = System.currentTimeMillis()
-                if (prefs.autoScanSafOnNotification && (now - lastSafTriggerMs) > 20_000L) {
-                    lastSafTriggerMs = now
-                    WorkScheduler.enqueueImmediateSafScan(applicationContext)
-                }
+        if (!monitored.isEnabled) return
+
+        val prefs = app.preferences.getSettings()
+        val engine = NotificationIngestionEngine(
+            context = applicationContext,
+            dao = dao,
+            fileManager = app.fileManager
+        )
+        val payload = engine.parseNotification(
+            sbn = sbn,
+            appLabel = monitored.appLabel,
+            skipOtpMessages = prefs.skipOtpMessages
+        ) ?: return
+        val saved = engine.ingest(payload)
+
+        if (allowAutoSafScan && saved && payload.indicatesMediaAttachment) {
+            val now = System.currentTimeMillis()
+            if (prefs.autoScanSafOnNotification && (now - lastSafTriggerMs) > 20_000L) {
+                lastSafTriggerMs = now
+                WorkScheduler.enqueueImmediateSafScan(applicationContext)
             }
         }
     }

@@ -8,6 +8,11 @@ import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
+data class AtomicClearResult(
+    val removedCount: Int,
+    val pathsToDelete: List<String>
+)
+
 @Dao
 interface EchoVaultDao {
 
@@ -20,6 +25,9 @@ interface EchoVaultDao {
         """
     )
     fun observeConversations(): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations")
+    suspend fun getAllConversationsOnce(): List<ConversationEntity>
 
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     fun observeConversation(id: Long): Flow<ConversationEntity?>
@@ -39,10 +47,23 @@ interface EchoVaultDao {
     @Query("UPDATE conversations SET isPinned = :pinned WHERE id = :id")
     suspend fun setConversationPinned(id: Long, pinned: Boolean)
 
+    @Query("UPDATE conversations SET hasMedia = :hasMedia WHERE id = :id")
+    suspend fun updateConversationHasMedia(id: Long, hasMedia: Boolean)
+
+    @Query("UPDATE conversations SET hasMedia = 0")
+    suspend fun clearAllConversationsHasMedia()
+
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteConversationById(id: Long)
 
-    @Query("SELECT DISTINCT conversationId FROM messages WHERE currentText LIKE '%' || :query || '%' OR originalText LIKE '%' || :query || '%' OR senderName LIKE '%' || :query || '%'")
+    @Query(
+        """
+        SELECT DISTINCT conversationId FROM messages
+        WHERE currentText LIKE '%' || :query || '%' ESCAPE '\'
+           OR originalText LIKE '%' || :query || '%' ESCAPE '\'
+           OR senderName LIKE '%' || :query || '%' ESCAPE '\'
+        """
+    )
     fun observeMatchingConversationIds(query: String): Flow<List<Long>>
 
     // ---- Messages & Revisions ----
@@ -81,6 +102,18 @@ interface EchoVaultDao {
     @Query("SELECT COUNT(*) FROM messages WHERE conversationId = :conversationId AND previewImagePath IS NOT NULL")
     suspend fun countMediaInConversation(conversationId: Long): Int
 
+    @Query("SELECT DISTINCT conversationId FROM messages WHERE previewImagePath = :path")
+    suspend fun getConversationIdsWithPreviewPath(path: String): List<Long>
+
+    @Query("UPDATE messages SET previewImagePath = NULL WHERE previewImagePath = :path")
+    suspend fun clearPreviewPathByFilePath(path: String)
+
+    @Query("UPDATE messages SET previewImagePath = NULL WHERE previewImagePath IS NOT NULL")
+    suspend fun clearAllPreviewPaths()
+
+    @Query("SELECT COUNT(*) FROM messages WHERE previewImagePath = :path")
+    suspend fun countMessageReferencesToPath(path: String): Int
+
     @Query("SELECT COUNT(*) FROM messages")
     fun observeTotalMessageCount(): Flow<Int>
 
@@ -90,13 +123,16 @@ interface EchoVaultDao {
     @Query("SELECT COUNT(*) FROM messages WHERE isEdited = 1")
     fun observeTotalEditedCount(): Flow<Int>
 
-    // ---- Media Assets ----
+    // ---- Media Assets & Dismissed SAF Tombstones ----
 
     @Query("SELECT * FROM media_assets ORDER BY capturedAt DESC")
     fun observeAllMedia(): Flow<List<MediaAssetEntity>>
 
     @Query("SELECT * FROM media_assets WHERE source = :source ORDER BY capturedAt DESC")
     fun observeMediaBySource(source: String): Flow<List<MediaAssetEntity>>
+
+    @Query("SELECT * FROM media_assets WHERE source = :source")
+    suspend fun getMediaAssetsBySource(source: String): List<MediaAssetEntity>
 
     @Query("SELECT * FROM media_assets WHERE originUri = :originUri LIMIT 1")
     suspend fun getMediaByOriginUri(originUri: String): MediaAssetEntity?
@@ -110,6 +146,18 @@ interface EchoVaultDao {
     @Query("SELECT * FROM media_assets WHERE id = :id LIMIT 1")
     suspend fun getMediaAssetById(id: Long): MediaAssetEntity?
 
+    @Query("SELECT vaultFilePath FROM media_assets WHERE conversationId = :conversationId")
+    suspend fun getMediaPathsForConversation(conversationId: Long): List<String>
+
+    @Query("DELETE FROM media_assets WHERE conversationId = :conversationId")
+    suspend fun deleteMediaAssetsForConversation(conversationId: Long): Int
+
+    @Query("DELETE FROM media_assets WHERE conversationId IS NOT NULL AND conversationId NOT IN (SELECT id FROM conversations)")
+    suspend fun deleteOrphanedConversationMediaAssets(): Int
+
+    @Query("SELECT COUNT(*) FROM media_assets WHERE vaultFilePath = :path")
+    suspend fun countMediaAssetReferencesToPath(path: String): Int
+
     @Query("SELECT vaultFilePath FROM media_assets WHERE capturedAt < :cutoffMs")
     suspend fun getExpiredMediaPaths(cutoffMs: Long): List<String>
 
@@ -122,7 +170,16 @@ interface EchoVaultDao {
     @Query("DELETE FROM media_assets WHERE source = :source")
     suspend fun deleteMediaBySource(source: String): Int
 
-    // ---- Cleanup ----
+    @Query("SELECT EXISTS(SELECT 1 FROM dismissed_media WHERE originUri = :originUri)")
+    suspend fun isMediaDismissed(originUri: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDismissedMedia(items: List<DismissedMediaEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDismissedMediaItem(item: DismissedMediaEntity)
+
+    // ---- Cleanup & Atomic Cross-Table Operations ----
 
     @Query("SELECT previewImagePath FROM messages WHERE timestamp < :cutoffMs AND previewImagePath IS NOT NULL")
     suspend fun getExpiredPreviewPaths(cutoffMs: Long): List<String>
@@ -141,6 +198,101 @@ interface EchoVaultDao {
 
     @Query("SELECT senderAvatarPath FROM messages WHERE senderAvatarPath IS NOT NULL")
     suspend fun getAllReferencedSenderAvatars(): List<String>
+
+    @Transaction
+    suspend fun deleteConversationAtomic(conversationId: Long): List<String> {
+        val previewPaths = getPreviewPathsForConversation(conversationId)
+        val mediaPaths = getMediaPathsForConversation(conversationId)
+        deleteMediaAssetsForConversation(conversationId)
+        deleteConversationById(conversationId)
+        return (previewPaths + mediaPaths).distinct().filter { isPathUnreferenced(it) }
+    }
+
+    @Transaction
+    suspend fun deleteMediaAssetAtomic(assetId: Long): String? {
+        val asset = getMediaAssetById(assetId) ?: return null
+        deleteMediaAssetById(assetId)
+
+        if (asset.source == MediaAssetEntity.SOURCE_SAF_BACKUP) {
+            insertDismissedMediaItem(DismissedMediaEntity(originUri = asset.originUri))
+        } else if (asset.source == MediaAssetEntity.SOURCE_NOTIFICATION_PREVIEW) {
+            val affectedConvIds = getConversationIdsWithPreviewPath(asset.vaultFilePath).toMutableSet()
+            asset.conversationId?.let { affectedConvIds.add(it) }
+            clearPreviewPathByFilePath(asset.vaultFilePath)
+            affectedConvIds.forEach { convId ->
+                val remainingMedia = countMediaInConversation(convId)
+                updateConversationHasMedia(convId, remainingMedia > 0)
+            }
+        }
+
+        return if (isPathUnreferenced(asset.vaultFilePath)) asset.vaultFilePath else null
+    }
+
+    @Transaction
+    suspend fun clearMediaBySourceAtomic(source: String): AtomicClearResult {
+        val assets = getMediaAssetsBySource(source)
+        if (source == MediaAssetEntity.SOURCE_SAF_BACKUP && assets.isNotEmpty()) {
+            insertDismissedMedia(assets.map { DismissedMediaEntity(originUri = it.originUri) })
+        }
+
+        val deletedRows = deleteMediaBySource(source)
+
+        if (source == MediaAssetEntity.SOURCE_NOTIFICATION_PREVIEW) {
+            clearAllPreviewPaths()
+            clearAllConversationsHasMedia()
+        }
+
+        val safeToDeletePaths = assets
+            .map { it.vaultFilePath }
+            .distinct()
+            .filter { isPathUnreferenced(it) }
+
+        return AtomicClearResult(removedCount = deletedRows, pathsToDelete = safeToDeletePaths)
+    }
+
+    @Transaction
+    suspend fun runRetentionCleanupAtomic(cutoffMs: Long): AtomicClearResult {
+        val expiredPreviews = getExpiredPreviewPaths(cutoffMs)
+        val expiredMedia = getExpiredMediaPaths(cutoffMs)
+        val deletedMsgs = deleteExpiredMessages(cutoffMs)
+        val deletedMedia = deleteExpiredMediaAssets(cutoffMs)
+        deleteEmptyConversations()
+        deleteOrphanedConversationMediaAssets()
+
+        // Recalculate summary counters & latest message snippet for all surviving conversations
+        val survivingConversations = getAllConversationsOnce()
+        for (conv in survivingConversations) {
+            val latest = getRecentMessagesInConversation(conv.id, limit = 1).firstOrNull()
+            val total = countMessagesInConversation(conv.id)
+            val deleted = countDeletedInConversation(conv.id)
+            val edited = countEditedInConversation(conv.id)
+            val media = countMediaInConversation(conv.id)
+            updateConversation(
+                conv.copy(
+                    lastMessageText = latest?.currentText ?: conv.lastMessageText,
+                    lastSenderName = latest?.senderName ?: conv.lastSenderName,
+                    lastTimestamp = latest?.timestamp ?: conv.lastTimestamp,
+                    totalCount = total,
+                    deletedCount = deleted,
+                    editedCount = edited,
+                    hasMedia = media > 0
+                )
+            )
+        }
+
+        val safeToDeletePaths = (expiredPreviews + expiredMedia)
+            .distinct()
+            .filter { isPathUnreferenced(it) }
+
+        return AtomicClearResult(
+            removedCount = deletedMsgs + deletedMedia,
+            pathsToDelete = safeToDeletePaths
+        )
+    }
+
+    private suspend fun isPathUnreferenced(path: String): Boolean {
+        return countMessageReferencesToPath(path) == 0 && countMediaAssetReferencesToPath(path) == 0
+    }
 
     // ---- Monitored Apps ----
 
@@ -165,6 +317,9 @@ interface EchoVaultDao {
     @Query("UPDATE monitored_apps SET capturedCount = capturedCount + 1 WHERE packageName = :packageName")
     suspend fun incrementAppCapturedCount(packageName: String)
 
+    @Query("DELETE FROM monitored_apps WHERE packageName NOT IN (:installedPackages) AND capturedCount = 0")
+    suspend fun deleteUninstalledAppsWithoutHistory(installedPackages: List<String>)
+
     // ---- Watched SAF Folders ----
 
     @Query("SELECT * FROM watched_folders ORDER BY displayName COLLATE NOCASE ASC")
@@ -173,8 +328,27 @@ interface EchoVaultDao {
     @Query("SELECT * FROM watched_folders WHERE isEnabled = 1")
     suspend fun getEnabledWatchedFolders(): List<WatchedFolderEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertWatchedFolder(folder: WatchedFolderEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertWatchedFolderIfAbsent(folder: WatchedFolderEntity): Long
+
+    @Query("UPDATE watched_folders SET displayName = :displayName, isEnabled = 1 WHERE treeUri = :treeUri")
+    suspend fun reactivateWatchedFolder(treeUri: String, displayName: String)
+
+    @Transaction
+    suspend fun addOrReactivateWatchedFolder(treeUri: String, displayName: String) {
+        val inserted = insertWatchedFolderIfAbsent(
+            WatchedFolderEntity(
+                treeUri = treeUri,
+                displayName = displayName,
+                lastScannedAt = 0L,
+                filesBackedUpCount = 0,
+                isEnabled = true
+            )
+        )
+        if (inserted == -1L) {
+            reactivateWatchedFolder(treeUri, displayName)
+        }
+    }
 
     @Query("UPDATE watched_folders SET isEnabled = :enabled WHERE treeUri = :treeUri")
     suspend fun setWatchedFolderEnabled(treeUri: String, enabled: Boolean)

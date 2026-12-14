@@ -1,6 +1,7 @@
 package com.example.worker
 
 import android.content.Context
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
@@ -43,7 +44,11 @@ object WorkScheduler {
     private const val WORK_IMMEDIATE_SAF_SYNC = "echovault_immediate_saf_sync"
 
     fun schedulePeriodicCleanup(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiresBatteryNotLow(true)
+            .build()
         val request = PeriodicWorkRequestBuilder<HistoryCleanupWorker>(24, TimeUnit.HOURS)
+            .setConstraints(constraints)
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             WORK_PERIODIC_CLEANUP,
@@ -52,14 +57,30 @@ object WorkScheduler {
         )
     }
 
+    fun syncPeriodicSafSchedule(context: Context, hasEnabledFolders: Boolean) {
+        if (hasEnabledFolders) {
+            schedulePeriodicSafSync(context)
+        } else {
+            cancelPeriodicSafSync(context)
+        }
+    }
+
     fun schedulePeriodicSafSync(context: Context) {
+        val constraints = Constraints.Builder()
+            .setRequiresBatteryNotLow(true)
+            .build()
         val request = PeriodicWorkRequestBuilder<SafMediaSyncWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints)
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
             WORK_PERIODIC_SAF_SYNC,
             ExistingPeriodicWorkPolicy.KEEP,
             request
         )
+    }
+
+    fun cancelPeriodicSafSync(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(WORK_PERIODIC_SAF_SYNC)
     }
 
     fun enqueueImmediateSafScan(context: Context) {

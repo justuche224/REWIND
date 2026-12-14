@@ -18,6 +18,7 @@ data class VaultSettings(
     val biometricLockEnabled: Boolean = false,
     val autoLockTimeoutSeconds: Int = 0,
     val flagSecureEnabled: Boolean = false,
+    val skipOtpMessages: Boolean = true,
     val retentionDays: Int = 30,
     val autoScanSafOnNotification: Boolean = true,
     val hasDismissedSetupBanner: Boolean = false,
@@ -36,6 +37,7 @@ class VaultPreferences(private val context: Context) {
         val BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock_enabled")
         val AUTO_LOCK_TIMEOUT = intPreferencesKey("auto_lock_timeout_seconds")
         val FLAG_SECURE = booleanPreferencesKey("flag_secure_enabled")
+        val SKIP_OTP_MESSAGES = booleanPreferencesKey("skip_otp_messages")
         val RETENTION_DAYS = intPreferencesKey("retention_days")
         val AUTO_SCAN_SAF = booleanPreferencesKey("auto_scan_saf_on_notification")
         val DISMISSED_SETUP = booleanPreferencesKey("dismissed_setup_banner")
@@ -47,6 +49,7 @@ class VaultPreferences(private val context: Context) {
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
             autoLockTimeoutSeconds = prefs[Keys.AUTO_LOCK_TIMEOUT] ?: 0,
             flagSecureEnabled = prefs[Keys.FLAG_SECURE] ?: false,
+            skipOtpMessages = prefs[Keys.SKIP_OTP_MESSAGES] ?: true,
             retentionDays = prefs[Keys.RETENTION_DAYS] ?: 30,
             autoScanSafOnNotification = prefs[Keys.AUTO_SCAN_SAF] ?: true,
             hasDismissedSetupBanner = prefs[Keys.DISMISSED_SETUP] ?: false,
@@ -66,6 +69,10 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setFlagSecureEnabled(enabled: Boolean) {
         context.vaultDataStore.edit { it[Keys.FLAG_SECURE] = enabled }
+    }
+
+    suspend fun setSkipOtpMessages(enabled: Boolean) {
+        context.vaultDataStore.edit { it[Keys.SKIP_OTP_MESSAGES] = enabled }
     }
 
     suspend fun setRetentionDays(days: Int) {

@@ -18,7 +18,11 @@ import com.example.data.local.MediaAssetEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRevisionEntity
 import com.example.data.storage.VaultFileManager
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.security.MessageDigest
+import kotlin.math.abs
+import kotlin.math.max
 
 data class ParsedMessageItem(
     val senderName: String,
@@ -49,15 +53,51 @@ class NotificationIngestionEngine(
     private val fileManager: VaultFileManager
 ) {
     companion object {
-        private val DELETION_PATTERNS = listOf(
+        private val ingestionMutex = Mutex()
+
+        // Anchored / exact deletion notices across English and common locales
+        private val EXACT_DELETION_NOTICES = setOf(
             "this message was deleted",
             "you deleted this message",
             "message deleted",
-            "unsent a message",
-            "deleted a message",
+            "message was deleted",
             "this message was removed",
-            "removed a message",
-            "message was deleted"
+            "deleted message",
+            "this message has been deleted",
+            "this message was unsent",
+            "message unsent",
+            "este mensaje fue eliminado",
+            "eliminaste este mensaje",
+            "ce message a été supprimé",
+            "vous avez supprimé ce message",
+            "mensagem apagada",
+            "esta mensagem foi apagada",
+            "você apagou esta mensagem",
+            "diese nachricht wurde gelöscht",
+            "du hast diese nachricht gelöscht",
+            "questo messaggio è stato eliminato",
+            "pesan ini telah dihapus",
+            "bu mesaj silindi"
+        )
+
+        // Matches concise action notices like "Alex unsent a message" or "You removed a message"
+        private val ACTION_DELETION_REGEX = Regex(
+            pattern = "^(?:[^\\n]{1,36}\\s+)?(?:unsent|deleted|removed)\\s+(?:a|this)\\s+message$",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        private val EXPLICIT_EDIT_MARKER_REGEX = Regex(
+            pattern = "(?:^edited[:\\s]|\\(edited\\)$|\\[edited\\]$|^✏️\\s*)",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        private val OTP_KEYWORD_REGEX = Regex(
+            pattern = "\\b(?:otp|one[-\\s]?time\\s+(?:password|passcode|code|pin)|verification\\s+code|security\\s+code|login\\s+code|sign[-\\s]?in\\s+code|auth(?:entication)?\\s+code|passcode|2fa|two[-\\s]?factor|confirm(?:ation)?\\s+code|do\\s+not\\s+share\\s+(?:this|your)\\s+code)\\b",
+            option = RegexOption.IGNORE_CASE
+        )
+
+        private val OTP_CODE_REGEX = Regex(
+            pattern = "(?:\\b(?:G-)?\\d{4,8}\\b|\\b\\d{3}[-\\s]\\d{3}\\b)"
         )
 
         private val NOISE_PREFIXES = listOf(
@@ -78,10 +118,59 @@ class NotificationIngestionEngine(
         )
 
         fun isDeletionNotice(rawText: String): Boolean {
-            val normalized = rawText.trim().lowercase()
-                .replace(Regex("^[^a-z0-9]+"), "")
+            val trimmed = rawText.trim()
+            if (trimmed.isBlank() || trimmed.length > 90 || trimmed.contains('\n')) return false
+
+            val normalized = trimmed
+                .lowercase()
+                .replace(Regex("^[^\\p{L}\\p{N}]+"), "")
+                .replace(Regex("[^\\p{L}\\p{N}]+$"), "")
+                .replace(Regex("\\s+"), " ")
                 .trim()
-            return DELETION_PATTERNS.any { normalized.contains(it) }
+
+            if (normalized.isBlank()) return false
+            if (normalized in EXACT_DELETION_NOTICES) return true
+            if (ACTION_DELETION_REGEX.matches(normalized)) return true
+
+            // Handle "Sender: This message was deleted" formatted notices
+            val colonIndex = normalized.indexOf(':')
+            if (colonIndex in 1..36) {
+                val afterColon = normalized.substring(colonIndex + 1)
+                    .replace(Regex("^[^\\p{L}\\p{N}]+"), "")
+                    .trim()
+                if (afterColon in EXACT_DELETION_NOTICES) return true
+            }
+            return false
+        }
+
+        fun isOtpOrSecurityCode(rawText: String): Boolean {
+            val trimmed = rawText.trim()
+            if (trimmed.length < 6 || trimmed.length > 420) return false
+            return OTP_KEYWORD_REGEX.containsMatchIn(trimmed) && OTP_CODE_REGEX.containsMatchIn(trimmed)
+        }
+
+        fun hasExplicitEditMarker(rawText: String): Boolean {
+            return EXPLICIT_EDIT_MARKER_REGEX.containsMatchIn(rawText.trim())
+        }
+
+        fun isLikelyTextEdit(previousText: String, newText: String): Boolean {
+            val prev = normalizeForComparison(previousText)
+            val next = normalizeForComparison(newText)
+            if (prev == next) return false
+            if (hasExplicitEditMarker(newText)) return true
+            if (prev.length < 6 || next.length < 6) return false
+            // Avoid classifying concatenated inbox summaries as edits
+            if (newText.contains("\n$previousText") || newText.contains("$previousText\n")) return false
+
+            val maxLen = max(prev.length, next.length)
+            if (maxLen > 300) {
+                return tokenJaccardSimilarity(prev, next) >= 0.55f
+            }
+
+            val distance = levenshteinDistance(prev, next)
+            val charSimilarity = 1f - (distance.toFloat() / maxLen.toFloat())
+            if (charSimilarity >= 0.58f) return true
+            return tokenJaccardSimilarity(prev, next) >= 0.60f
         }
 
         fun isNoiseText(rawText: String): Boolean {
@@ -115,9 +204,55 @@ class NotificationIngestionEngine(
             val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray())
             return digest.take(16).joinToString("") { "%02x".format(it) }
         }
+
+        private fun normalizeForComparison(text: String): String {
+            return text.trim()
+                .replace(EXPLICIT_EDIT_MARKER_REGEX, "")
+                .lowercase()
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+
+        private fun tokenJaccardSimilarity(a: String, b: String): Float {
+            val tokensA = a.split(' ').filter { it.isNotBlank() }.toSet()
+            val tokensB = b.split(' ').filter { it.isNotBlank() }.toSet()
+            if (tokensA.isEmpty() || tokensB.isEmpty()) return 0f
+            val intersection = tokensA.intersect(tokensB).size
+            val union = tokensA.union(tokensB).size
+            return if (union == 0) 0f else intersection.toFloat() / union.toFloat()
+        }
+
+        private fun levenshteinDistance(a: String, b: String): Int {
+            if (a == b) return 0
+            if (a.isEmpty()) return b.length
+            if (b.isEmpty()) return a.length
+
+            var prev = IntArray(b.length + 1) { it }
+            var curr = IntArray(b.length + 1)
+            for (i in 1..a.length) {
+                curr[0] = i
+                val ca = a[i - 1]
+                for (j in 1..b.length) {
+                    val cost = if (ca == b[j - 1]) 0 else 1
+                    curr[j] = minOf(
+                        curr[j - 1] + 1,
+                        prev[j] + 1,
+                        prev[j - 1] + cost
+                    )
+                }
+                val swap = prev
+                prev = curr
+                curr = swap
+            }
+            return prev[b.length]
+        }
     }
 
-    fun parseNotification(sbn: StatusBarNotification, appLabel: String): ParsedNotificationPayload? {
+    fun parseNotification(
+        sbn: StatusBarNotification,
+        appLabel: String,
+        skipOtpMessages: Boolean = true
+    ): ParsedNotificationPayload? {
         val notification = sbn.notification ?: return null
         val flags = notification.flags
         if ((flags and Notification.FLAG_ONGOING_EVENT) != 0) return null
@@ -127,6 +262,11 @@ class NotificationIngestionEngine(
         val extras = notification.extras ?: return null
         val largeIconBitmap = extractLargeIconBitmap(notification)
         val extraPictureBitmap = extractExtraPictureBitmap(notification)
+        val shortcutId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            notification.shortcutId?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
 
         val messagingStyle = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
         if (messagingStyle != null && messagingStyle.messages.isNotEmpty()) {
@@ -139,11 +279,6 @@ class NotificationIngestionEngine(
                 else -> extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
             }.ifBlank { appLabel }
 
-            val shortcutId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                notification.shortcutId?.takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
             val convKey = "${sbn.packageName}::${shortcutId ?: convTitle.lowercase()}"
 
             var indicatesMedia = extraPictureBitmap != null
@@ -163,6 +298,7 @@ class NotificationIngestionEngine(
                 }
                 if (text.isBlank() && uriBitmap == null) return@mapNotNull null
                 if (uriBitmap == null && isNoiseText(text)) return@mapNotNull null
+                if (skipOtpMessages && uriBitmap == null && isOtpOrSecurityCode(text)) return@mapNotNull null
 
                 val personAvatar = msg.person?.icon?.let { iconCompat ->
                     runCatching {
@@ -217,11 +353,12 @@ class NotificationIngestionEngine(
 
         if (rawBody.isBlank() && extraPictureBitmap == null) return null
         if (extraPictureBitmap == null && isNoiseText(rawBody)) return null
+        if (skipOtpMessages && extraPictureBitmap == null && isOtpOrSecurityCode(rawBody)) return null
 
         val isGroupExtra = extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
         // Parse "Group Name: Sender" pattern commonly used when MessagingStyle isn't populated
         val (convTitle, senderName, inferredGroup) = parseTitleAndSender(rawTitle, appLabel, isGroupExtra)
-        val convKey = "${sbn.packageName}::${convTitle.lowercase()}"
+        val convKey = "${sbn.packageName}::${shortcutId ?: convTitle.lowercase()}"
 
         val item = ParsedMessageItem(
             senderName = senderName,
@@ -247,10 +384,10 @@ class NotificationIngestionEngine(
         )
     }
 
-    suspend fun ingest(payload: ParsedNotificationPayload): Boolean {
+    suspend fun ingest(payload: ParsedNotificationPayload): Boolean = ingestionMutex.withLock {
         val convAvatarPath = payload.conversationAvatar?.let { fileManager.saveAvatarBitmap(it) }
 
-        var conversation = dao.getConversationByKey(payload.conversationKey)
+        val conversation = dao.getConversationByKey(payload.conversationKey)
         val conversationId = if (conversation == null) {
             val created = ConversationEntity(
                 conversationKey = payload.conversationKey,
@@ -269,7 +406,7 @@ class NotificationIngestionEngine(
             )
             val newId = dao.insertConversation(created)
             if (newId == -1L) {
-                dao.getConversationByKey(payload.conversationKey)?.id ?: return false
+                dao.getConversationByKey(payload.conversationKey)?.id ?: return@withLock false
             } else {
                 newId
             }
@@ -277,25 +414,53 @@ class NotificationIngestionEngine(
             conversation.id
         }
 
-        val recentInConv = dao.getRecentMessagesInConversation(conversationId, limit = 15)
-        val recentByKey = dao.getRecentMessagesByNotificationKey(payload.notificationKey)
+        // Mutable snapshots updated in-loop so multi-message payloads stay consistent
+        val recentInConv = dao.getRecentMessagesInConversation(conversationId, limit = 25).toMutableList()
+        val recentByKey = dao.getRecentMessagesByNotificationKey(payload.notificationKey).toMutableList()
         var anyChanged = false
 
         for (item in payload.messages) {
             val senderAvatarPath = item.senderAvatar?.let { fileManager.saveAvatarBitmap(it) } ?: convAvatarPath
 
-            // 1. Check if this incoming item is a deletion placeholder ("This message was deleted")
+            // 1. Handle deletion placeholder ("This message was deleted")
             if (isDeletionNotice(item.text)) {
-                val target = recentInConv.firstOrNull { !it.isDeleted && it.senderName.equals(item.senderName, ignoreCase = true) }
-                    ?: recentByKey.firstOrNull { !it.isDeleted }
-                    ?: recentInConv.firstOrNull { !it.isDeleted }
+                val isMessaging = item.sourceType == MessageEntity.SOURCE_MESSAGING_STYLE
+                // Avoid cascading deletions when an already-deleted placeholder is reposted in a group stack
+                if (isMessaging) {
+                    val alreadyHandled = recentInConv.any {
+                        it.isDeleted &&
+                            abs(it.timestamp - item.timestamp) <= 2_000L &&
+                            (it.senderName.equals(item.senderName, ignoreCase = true) || item.senderName.equals(payload.conversationTitle, ignoreCase = true))
+                    }
+                    if (alreadyHandled) continue
+                }
+
+                val target = if (isMessaging) {
+                    recentInConv.firstOrNull {
+                        !it.isDeleted &&
+                            it.senderName.equals(item.senderName, ignoreCase = true) &&
+                            abs(it.timestamp - item.timestamp) <= 2_000L
+                    } ?: recentInConv.firstOrNull {
+                        !it.isDeleted && abs(it.timestamp - item.timestamp) <= 2_000L
+                    } ?: recentInConv.firstOrNull {
+                        !it.isDeleted && it.senderName.equals(item.senderName, ignoreCase = true)
+                    } ?: recentByKey.firstOrNull { !it.isDeleted }
+                        ?: recentInConv.firstOrNull { !it.isDeleted }
+                } else {
+                    recentInConv.firstOrNull {
+                        !it.isDeleted && it.senderName.equals(item.senderName, ignoreCase = true)
+                    } ?: recentByKey.firstOrNull { !it.isDeleted }
+                        ?: recentInConv.firstOrNull { !it.isDeleted }
+                }
+
                 if (target != null) {
-                    dao.updateMessage(
-                        target.copy(
-                            isDeleted = true,
-                            deletedAt = item.timestamp
-                        )
+                    val deletedCopy = target.copy(
+                        isDeleted = true,
+                        deletedAt = System.currentTimeMillis()
                     )
+                    dao.updateMessage(deletedCopy)
+                    replaceInList(recentInConv, deletedCopy)
+                    replaceInList(recentByKey, deletedCopy)
                     anyChanged = true
                 }
                 continue
@@ -314,15 +479,18 @@ class NotificationIngestionEngine(
             // 2. Exact deduplication by fingerprint
             val existingByFp = dao.getMessageByFingerprint(fingerprint)
             if (existingByFp != null) {
-                // If we now have a preview image or avatar that wasn't captured earlier, enrich it
+                // Enrich preview image if it arrived in a subsequent notification update
                 if (existingByFp.previewImagePath == null && item.previewImage != null) {
                     val savedPreview = fileManager.savePreviewBitmap(item.previewImage)
                     if (savedPreview != null) {
-                        dao.updateMessage(existingByFp.copy(previewImagePath = savedPreview.first))
+                        val enriched = existingByFp.copy(previewImagePath = savedPreview.first)
+                        dao.updateMessage(enriched)
+                        replaceInList(recentInConv, enriched)
+                        replaceInList(recentByKey, enriched)
                         insertPreviewMediaAsset(
                             path = savedPreview.first,
                             sizeBytes = savedPreview.second,
-                            originKey = "preview::${fingerprint}",
+                            originKey = "preview::$fingerprint",
                             conversationId = conversationId,
                             appName = payload.appName,
                             capturedAt = item.timestamp
@@ -333,54 +501,66 @@ class NotificationIngestionEngine(
                 continue
             }
 
-            // 3. Soft deduplication for stacked group repeats (same sender + exact same text within 2 minutes)
+            // 3. Deduplicate reposted messages (including previously edited messages whose currentText matches)
             val recentDuplicate = recentInConv.firstOrNull {
-                it.senderName.equals(item.senderName, ignoreCase = true) &&
-                    it.currentText.trim().equals(item.text.trim(), ignoreCase = true) &&
-                    kotlin.math.abs(it.timestamp - item.timestamp) <= 120_000L
+                val sameSender = it.senderName.equals(item.senderName, ignoreCase = true)
+                val sameText = it.currentText.trim().equals(item.text.trim(), ignoreCase = true)
+                val withinWindow = if (isMessaging) {
+                    abs(it.timestamp - item.timestamp) <= 2_000L || abs(it.timestamp - item.timestamp) <= 120_000L
+                } else {
+                    abs(it.timestamp - item.timestamp) <= 120_000L
+                }
+                sameSender && sameText && withinWindow
             }
             if (recentDuplicate != null) {
                 continue
             }
 
             // 4. Edit detection:
-            // Case A: MessagingStyle message sharing exact timestamp (within 1s) & senderName with different text
+            // Case A: MessagingStyle — exact timestamp match (reliable edit signal), OR <= 1s with text similarity/edit marker
             val editedTarget = if (isMessaging) {
                 recentInConv.firstOrNull {
                     it.senderName.equals(item.senderName, ignoreCase = true) &&
-                        kotlin.math.abs(it.timestamp - item.timestamp) <= 1000L &&
-                        !it.currentText.trim().equals(item.text.trim(), ignoreCase = false)
+                        !it.currentText.trim().equals(item.text.trim(), ignoreCase = false) &&
+                        (
+                            it.timestamp == item.timestamp ||
+                                (abs(it.timestamp - item.timestamp) <= 1_000L && isLikelyTextEdit(it.currentText, item.text))
+                            )
                 }
             } else {
-                // Case B: Standard single-message notification updated with same notificationKey & sender within 15 min
+                // Case B: Standard notification — only treat as edit when same notificationKey/sender AND
+                // exact timestamp OR explicit edit marker / strong lexical similarity (never overwrite normal follow-ups)
                 recentByKey.firstOrNull {
                     it.conversationId == conversationId &&
                         it.sourceType == MessageEntity.SOURCE_STANDARD &&
                         it.senderName.equals(item.senderName, ignoreCase = true) &&
                         !it.currentText.trim().equals(item.text.trim(), ignoreCase = false) &&
-                        (item.timestamp - it.timestamp) in 1_000L..900_000L &&
-                        item.text.length > 2 &&
-                        // Avoid misclassifying concatenated inbox summaries as edits
-                        !item.text.contains("\n${it.currentText}")
+                        abs(item.timestamp - it.timestamp) <= 900_000L &&
+                        (
+                            it.timestamp == item.timestamp ||
+                                isLikelyTextEdit(it.currentText, item.text)
+                            )
                 }
             }
 
             if (editedTarget != null) {
+                val now = System.currentTimeMillis()
                 dao.insertRevision(
                     MessageRevisionEntity(
                         messageId = editedTarget.id,
                         previousText = editedTarget.currentText,
                         newText = item.text,
-                        changedAt = System.currentTimeMillis()
+                        changedAt = now
                     )
                 )
-                dao.updateMessage(
-                    editedTarget.copy(
-                        currentText = item.text,
-                        isEdited = true,
-                        editedAt = System.currentTimeMillis()
-                    )
+                val updatedMessage = editedTarget.copy(
+                    currentText = item.text,
+                    isEdited = true,
+                    editedAt = now
                 )
+                dao.updateMessage(updatedMessage)
+                replaceInList(recentInConv, updatedMessage)
+                replaceInList(recentByKey, updatedMessage)
                 anyChanged = true
                 continue
             }
@@ -406,6 +586,9 @@ class NotificationIngestionEngine(
             )
             val insertedId = dao.insertMessage(newMessage)
             if (insertedId != -1L) {
+                val persisted = newMessage.copy(id = insertedId)
+                recentInConv.add(0, persisted)
+                recentByKey.add(0, persisted)
                 anyChanged = true
                 dao.incrementAppCapturedCount(payload.packageName)
                 if (savedPreview != null) {
@@ -429,7 +612,14 @@ class NotificationIngestionEngine(
                 avatarPath = convAvatarPath
             )
         }
-        return anyChanged
+        return@withLock anyChanged
+    }
+
+    private fun replaceInList(list: MutableList<MessageEntity>, updated: MessageEntity) {
+        val index = list.indexOfFirst { it.id == updated.id }
+        if (index >= 0) {
+            list[index] = updated
+        }
     }
 
     private suspend fun insertPreviewMediaAsset(
@@ -536,8 +726,20 @@ class NotificationIngestionEngine(
 
     private fun decodeUriBitmapSafely(uri: Uri): Bitmap? {
         return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream)
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            val maxDim = 1080
+            var sampleSize = 1
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                while ((bounds.outWidth / sampleSize) > maxDim * 2 || (bounds.outHeight / sampleSize) > maxDim * 2) {
+                    sampleSize *= 2
+                }
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
             }
         }.getOrNull()
     }

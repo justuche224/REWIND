@@ -45,10 +45,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.annotation.StringRes
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -79,7 +82,7 @@ object Routes {
 
 private data class TopLevelDestination(
     val route: String,
-    val label: String,
+    @StringRes val labelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector,
     val tag: String
@@ -88,28 +91,28 @@ private data class TopLevelDestination(
 private val TOP_DESTINATIONS = listOf(
     TopLevelDestination(
         route = Routes.CHATS,
-        label = "Chats",
+        labelRes = R.string.nav_chats,
         selectedIcon = Icons.Rounded.ChatBubble,
         unselectedIcon = Icons.Outlined.ChatBubbleOutline,
         tag = "nav_chats"
     ),
     TopLevelDestination(
         route = Routes.MEDIA,
-        label = "Media",
+        labelRes = R.string.nav_media,
         selectedIcon = Icons.Rounded.PhotoLibrary,
         unselectedIcon = Icons.Outlined.PhotoLibrary,
         tag = "nav_media"
     ),
     TopLevelDestination(
         route = Routes.APPS,
-        label = "Apps",
+        labelRes = R.string.nav_apps,
         selectedIcon = Icons.Rounded.Apps,
         unselectedIcon = Icons.Outlined.Apps,
         tag = "nav_apps"
     ),
     TopLevelDestination(
         route = Routes.VAULT,
-        label = "Vault",
+        labelRes = R.string.nav_vault,
         selectedIcon = Icons.Rounded.Shield,
         unselectedIcon = Icons.Outlined.Shield,
         tag = "nav_vault"
@@ -129,6 +132,7 @@ fun EchoVaultRoot(
     val chatsState by viewModel.chatsUiState.collectAsStateWithLifecycle()
     val hasNotificationAccess by viewModel.hasNotificationAccess.collectAsStateWithLifecycle()
     val isListenerConnected by viewModel.isListenerConnected.collectAsStateWithLifecycle()
+    val isBatteryUnrestricted by viewModel.isBatteryUnrestricted.collectAsStateWithLifecycle()
     val mediaTab by viewModel.mediaTab.collectAsStateWithLifecycle()
     val allMedia by viewModel.allMedia.collectAsStateWithLifecycle()
     val isScanningSaf by viewModel.isScanningSaf.collectAsStateWithLifecycle()
@@ -168,9 +172,18 @@ fun EchoVaultRoot(
         }
     }
 
-    val openNotificationSettings = { openSystemNotificationListenerSettings(context) }
-    val openBatterySettings = { openSystemBatterySettings(context) }
-    val pickSafFolder = { safFolderLauncher.launch(null) }
+    val openNotificationSettings = {
+        viewModel.markExternalLauncherStarted()
+        openSystemNotificationListenerSettings(context)
+    }
+    val openBatterySettings = {
+        viewModel.markExternalLauncherStarted()
+        openSystemBatterySettings(context)
+    }
+    val pickSafFolder = {
+        viewModel.markExternalLauncherStarted()
+        safFolderLauncher.launch(null)
+    }
     val shareFile: (String, String) -> Unit = { path, mime ->
         val shareUri = viewModel.getShareUri(path)
         if (shareUri != null) {
@@ -179,11 +192,30 @@ fun EchoVaultRoot(
                 putExtra(Intent.EXTRA_STREAM, shareUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
+            viewModel.markExternalLauncherStarted()
             runCatching {
                 context.startActivity(Intent.createChooser(intent, "Share from Rewind"))
             }
         } else {
             viewModel.showMessage("Unable to open file for sharing")
+        }
+    }
+    val openFileExternally: (String, String) -> Unit = { path, mime ->
+        val shareUri = viewModel.getShareUri(path)
+        if (shareUri != null) {
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(shareUri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            viewModel.markExternalLauncherStarted()
+            val opened = runCatching {
+                context.startActivity(Intent.createChooser(intent, "Open with"))
+            }.isSuccess
+            if (!opened) {
+                viewModel.showMessage("No app found to open this file")
+            }
+        } else {
+            viewModel.showMessage("File is no longer available on disk")
         }
     }
 
@@ -208,16 +240,17 @@ fun EchoVaultRoot(
                     ) {
                         TOP_DESTINATIONS.forEach { dest ->
                             val selected = currentRoute == dest.route
+                            val label = stringResource(dest.labelRes)
                             NavigationBarItem(
                                 selected = selected,
                                 onClick = { navigateTopLevel(dest.route) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
+                                        contentDescription = label
                                     )
                                 },
-                                label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                                 colors = NavigationBarItemDefaults.colors(
                                     selectedIconColor = OneUiBlue,
                                     selectedTextColor = OneUiBlue,
@@ -244,16 +277,17 @@ fun EchoVaultRoot(
                     ) {
                         TOP_DESTINATIONS.forEach { dest ->
                             val selected = currentRoute == dest.route
+                            val label = stringResource(dest.labelRes)
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { navigateTopLevel(dest.route) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
+                                        contentDescription = label
                                     )
                                 },
-                                label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
                                 colors = NavigationRailItemDefaults.colors(
                                     selectedIconColor = OneUiBlue,
                                     selectedTextColor = OneUiBlue,
@@ -285,6 +319,7 @@ fun EchoVaultRoot(
                                 uiState = chatsState,
                                 hasNotificationAccess = hasNotificationAccess,
                                 isListenerConnected = isListenerConnected,
+                                isBatteryUnrestricted = isBatteryUnrestricted,
                                 watchedFolderCount = watchedFolders.size,
                                 hasDismissedSetupBanner = settings.hasDismissedSetupBanner,
                                 onSearchChange = viewModel::updateChatSearch,
@@ -324,6 +359,7 @@ fun EchoVaultRoot(
                                     navController.popBackStack()
                                 },
                                 onShareImagePath = { path -> shareFile(path, "image/*") },
+                                onOpenImageExternal = { path -> openFileExternally(path, "image/*") },
                                 onCopiedMessage = viewModel::showMessage
                             )
                         }
@@ -338,6 +374,7 @@ fun EchoVaultRoot(
                                 onPickSafFolder = pickSafFolder,
                                 onScanNow = viewModel::scanSafFoldersNow,
                                 onShareMedia = { asset -> shareFile(asset.vaultFilePath, asset.mimeType) },
+                                onOpenMediaExternal = { asset -> openFileExternally(asset.vaultFilePath, asset.mimeType) },
                                 onDeleteMedia = viewModel::deleteMediaAsset
                             )
                         }
@@ -357,6 +394,7 @@ fun EchoVaultRoot(
                                 settings = settings,
                                 hasNotificationAccess = hasNotificationAccess,
                                 isListenerConnected = isListenerConnected,
+                                isBatteryUnrestricted = isBatteryUnrestricted,
                                 biometricAvailable = biometricAvailable,
                                 watchedFolders = watchedFolders,
                                 storageStats = storageStats,
@@ -371,6 +409,7 @@ fun EchoVaultRoot(
                                 onToggleBiometricLock = onRequestBiometricEnable,
                                 onSelectLockTimeout = viewModel::setAutoLockTimeoutSeconds,
                                 onToggleFlagSecure = viewModel::setFlagSecureEnabled,
+                                onToggleSkipOtp = viewModel::setSkipOtpMessages,
                                 onSelectRetentionDays = viewModel::setRetentionDays,
                                 onRunCleanupNow = viewModel::runCleanupNow,
                                 onClearMediaSource = viewModel::clearMediaSource

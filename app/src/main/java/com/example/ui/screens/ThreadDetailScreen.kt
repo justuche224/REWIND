@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -29,13 +30,17 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +48,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +56,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -60,28 +65,48 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.ConversationEntity
 import com.example.data.local.MessageWithRevisions
 import com.example.ui.components.DeletedPill
 import com.example.ui.components.EditedPill
+import com.example.ui.components.FullscreenImageDialog
 import com.example.ui.components.VaultAvatar
 import com.example.ui.components.VaultFormatters
+import com.example.ui.components.rememberIs24HourFormat
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.DeletedContainer
 import com.example.ui.theme.DeletedCoral
 import com.example.ui.theme.EditedAmber
 import com.example.ui.theme.EditedContainer
 import com.example.ui.theme.OneUiBlue
+import com.example.ui.theme.OneUiBlueContainer
 import com.example.ui.theme.OneUiCard
 import com.example.ui.theme.OneUiCardElevated
 import com.example.ui.theme.OneUiDivider
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 import java.io.File
+
+private enum class ThreadFilter(val label: String) {
+    ALL("All"),
+    DELETED("Deleted"),
+    EDITED("Edited"),
+    MEDIA("Media")
+}
+
+private sealed interface ThreadListItem {
+    val key: String
+
+    data class DateHeader(val dayBucket: Int, val label: String) : ThreadListItem {
+        override val key: String = "day_$dayBucket"
+    }
+
+    data class MessageEntry(val data: MessageWithRevisions) : ThreadListItem {
+        override val key: String = "msg_${data.message.id}"
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,12 +117,77 @@ fun ThreadDetailScreen(
     onTogglePin: () -> Unit,
     onDeleteThread: () -> Unit,
     onShareImagePath: (String) -> Unit,
+    onOpenImageExternal: (String) -> Unit,
     onCopiedMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clipboardManager = LocalClipboardManager.current
+    val is24Hour = rememberIs24HourFormat()
+    val listState = rememberLazyListState()
+
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var fullscreenImagePath by remember { mutableStateOf<String?>(null) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(ThreadFilter.ALL) }
+    var hasAutoScrolledInitial by remember(conversation?.id) { mutableStateOf(false) }
+
+    val hasSpecialMessages = remember(messages) {
+        messages.any { it.message.isDeleted || it.message.isEdited || !it.message.previewImagePath.isNullOrBlank() }
+    }
+
+    val filteredMessages = remember(messages, searchQuery, activeFilter) {
+        val q = searchQuery.trim().lowercase()
+        messages.filter { item ->
+            val msg = item.message
+            val matchesFilter = when (activeFilter) {
+                ThreadFilter.ALL -> true
+                ThreadFilter.DELETED -> msg.isDeleted
+                ThreadFilter.EDITED -> msg.isEdited
+                ThreadFilter.MEDIA -> !msg.previewImagePath.isNullOrBlank()
+            }
+            val matchesQuery = q.isEmpty() ||
+                msg.currentText.lowercase().contains(q) ||
+                msg.originalText.lowercase().contains(q) ||
+                msg.senderName.lowercase().contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    val timelineItems = remember(filteredMessages) {
+        val result = mutableListOf<ThreadListItem>()
+        var lastBucket: Int? = null
+        for (entry in filteredMessages) {
+            val bucket = VaultFormatters.dayBucketKey(entry.message.timestamp)
+            if (bucket != lastBucket) {
+                result.add(
+                    ThreadListItem.DateHeader(
+                        dayBucket = bucket,
+                        label = VaultFormatters.formatDateDivider(entry.message.timestamp)
+                    )
+                )
+                lastBucket = bucket
+            }
+            result.add(ThreadListItem.MessageEntry(entry))
+        }
+        result
+    }
+
+    // Auto-scroll to newest message on initial open and when new messages arrive while viewing unfiltered latest
+    LaunchedEffect(timelineItems.size, activeFilter, searchQuery) {
+        if (timelineItems.isNotEmpty() && activeFilter == ThreadFilter.ALL && searchQuery.isBlank()) {
+            val lastIndex = timelineItems.lastIndex
+            if (!hasAutoScrolledInitial) {
+                listState.scrollToItem(lastIndex)
+                hasAutoScrolledInitial = true
+            } else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                if (lastIndex - lastVisible <= 3) {
+                    listState.animateScrollToItem(lastIndex)
+                }
+            }
+        }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -151,6 +241,19 @@ fun ThreadDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = {
+                            showSearchBar = !showSearchBar
+                            if (!showSearchBar) searchQuery = ""
+                        },
+                        modifier = Modifier.testTag("thread_search_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
+                            contentDescription = if (showSearchBar) "Close search" else "Search in thread",
+                            tint = if (showSearchBar) OneUiBlue else TextSecondary
+                        )
+                    }
                     if (conversation != null) {
                         IconButton(
                             onClick = onTogglePin,
@@ -177,25 +280,122 @@ fun ThreadDetailScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(innerPadding)
         ) {
-            items(messages, key = { it.message.id }) { item ->
-                MessageBubbleCard(
-                    item = item,
-                    isGroup = conversation?.isGroup == true,
-                    onCopy = { text ->
-                        clipboardManager.setText(AnnotatedString(text))
-                        onCopiedMessage("Copied to clipboard")
+            AnimatedVisibility(visible = showSearchBar) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("thread_search_input"),
+                    placeholder = {
+                        Text(
+                            text = "Search messages in this thread",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextTertiary
+                        )
                     },
-                    onOpenImage = { path -> fullscreenImagePath = path }
+                    leadingIcon = {
+                        Icon(Icons.Rounded.Search, contentDescription = null, tint = TextSecondary)
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear thread search", tint = TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(22.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = OneUiCardElevated,
+                        unfocusedContainerColor = OneUiCard,
+                        focusedBorderColor = OneUiBlue.copy(alpha = 0.7f),
+                        unfocusedBorderColor = OneUiDivider,
+                        cursorColor = OneUiBlue
+                    )
                 )
             }
-            item { Spacer(Modifier.height(16.dp)) }
+
+            if (hasSpecialMessages || activeFilter != ThreadFilter.ALL) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(ThreadFilter.entries) { filter ->
+                        val selected = activeFilter == filter
+                        FilterChip(
+                            selected = selected,
+                            onClick = { activeFilter = filter },
+                            label = { Text(filter.label, style = MaterialTheme.typography.labelLarge) },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = OneUiBlueContainer,
+                                selectedLabelColor = OneUiBlue,
+                                containerColor = OneUiCard,
+                                labelColor = TextSecondary
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = OneUiDivider,
+                                selectedBorderColor = OneUiBlue.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.testTag("thread_filter_${filter.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            if (timelineItems.isEmpty() && messages.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No messages match this filter",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(timelineItems, key = { it.key }) { item ->
+                        when (item) {
+                            is ThreadListItem.DateHeader -> {
+                                DateDividerPill(label = item.label)
+                            }
+                            is ThreadListItem.MessageEntry -> {
+                                MessageBubbleCard(
+                                    item = item.data,
+                                    isGroup = conversation?.isGroup == true,
+                                    is24Hour = is24Hour,
+                                    onCopy = { text ->
+                                        clipboardManager.setText(AnnotatedString(text))
+                                        onCopiedMessage("Copied to clipboard")
+                                    },
+                                    onOpenImage = { path -> fullscreenImagePath = path }
+                                )
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(16.dp)) }
+                }
+            }
         }
     }
 
@@ -232,8 +432,32 @@ fun ThreadDetailScreen(
         FullscreenImageDialog(
             filePath = path,
             onDismiss = { fullscreenImagePath = null },
-            onShare = { onShareImagePath(path) }
+            onShare = { onShareImagePath(path) },
+            onOpenExternal = { onOpenImageExternal(path) }
         )
+    }
+}
+
+@Composable
+private fun DateDividerPill(label: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = OneUiCardElevated,
+            border = BorderStroke(1.dp, OneUiDivider)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
     }
 }
 
@@ -241,12 +465,14 @@ fun ThreadDetailScreen(
 private fun MessageBubbleCard(
     item: MessageWithRevisions,
     isGroup: Boolean,
+    is24Hour: Boolean,
     onCopy: (String) -> Unit,
     onOpenImage: (String) -> Unit
 ) {
     val msg = item.message
     val context = LocalContext.current
     var showRevisions by remember { mutableStateOf(msg.isEdited) }
+    var previewLoadFailed by remember(msg.previewImagePath) { mutableStateOf(false) }
 
     val bubbleColor = when {
         msg.isDeleted -> DeletedContainer.copy(alpha = 0.65f)
@@ -279,8 +505,8 @@ private fun MessageBubbleCard(
             color = bubbleColor,
             border = BorderStroke(1.dp, borderColor)
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                // Header: Sender name + status pills + timestamp + copy
+            Column(modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 14.dp)) {
+                // Header: Sender name + timestamp + 48dp accessible copy button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -295,204 +521,156 @@ private fun MessageBubbleCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = VaultFormatters.formatFullDateTime(msg.timestamp),
+                        text = VaultFormatters.formatMessageClock(msg.timestamp, is24Hour),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextTertiary
                     )
                     IconButton(
                         onClick = { onCopy(msg.currentText) },
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.testTag("copy_message_${msg.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = "Copy message",
                             tint = TextTertiary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
-                // Status badges row
-                if (msg.isDeleted || msg.isEdited) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (msg.isDeleted) {
-                            DeletedPill()
-                            msg.deletedAt?.let { delTime ->
-                                Text(
-                                    text = "removed ${VaultFormatters.formatMessageClock(delTime)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DeletedCoral.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
-                        if (msg.isEdited) {
-                            EditedPill()
-                            msg.editedAt?.let { edTime ->
-                                Text(
-                                    text = "at ${VaultFormatters.formatMessageClock(edTime)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = EditedAmber.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(6.dp))
-
-                // Current preserved message text
-                Text(
-                    text = msg.currentText,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                // Notification preview image if captured
-                val previewFile = msg.previewImagePath?.let { File(it) }?.takeIf { it.exists() }
-                if (previewFile != null) {
-                    Spacer(Modifier.height(10.dp))
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(previewFile)
-                            .crossfade(true)
-                            .build(),
-                        contentDescription = "Captured notification preview image",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 220.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onOpenImage(previewFile.absolutePath) }
-                    )
-                }
-
-                // Original text / revision history accordion for edited messages
-                if (msg.isEdited) {
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = EditedContainer.copy(alpha = 0.7f),
-                        border = BorderStroke(1.dp, EditedAmber.copy(alpha = 0.35f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { showRevisions = !showRevisions }
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.History,
-                                        contentDescription = null,
-                                        tint = EditedAmber,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    val revCount = item.revisions.size.coerceAtLeast(1)
+                Column(modifier = Modifier.padding(end = 8.dp)) {
+                    // Status badges row
+                    if (msg.isDeleted || msg.isEdited) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (msg.isDeleted) {
+                                DeletedPill()
+                                msg.deletedAt?.let { delTime ->
                                     Text(
-                                        text = "Original before edit ($revCount revision${if (revCount > 1) "s" else ""})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = EditedAmber
+                                        text = "removed ${VaultFormatters.formatMessageClock(delTime, is24Hour)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = DeletedCoral.copy(alpha = 0.85f)
                                     )
                                 }
-                                Icon(
-                                    imageVector = if (showRevisions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = "Toggle edit history",
-                                    tint = EditedAmber,
-                                    modifier = Modifier.size(18.dp)
-                                )
                             }
-
-                            AnimatedVisibility(visible = showRevisions) {
-                                Column(modifier = Modifier.padding(top = 8.dp)) {
+                            if (msg.isEdited) {
+                                EditedPill()
+                                msg.editedAt?.let { edTime ->
                                     Text(
-                                        text = "Original: ${msg.originalText}",
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            textDecoration = TextDecoration.LineThrough
-                                        ),
-                                        color = TextSecondary
+                                        text = "at ${VaultFormatters.formatMessageClock(edTime, is24Hour)}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EditedAmber.copy(alpha = 0.85f)
                                     )
-                                    if (item.revisions.size > 1) {
-                                        Spacer(Modifier.height(6.dp))
-                                        HorizontalDivider(color = EditedAmber.copy(alpha = 0.2f))
-                                        item.revisions.sortedBy { it.changedAt }.forEach { rev ->
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    // Current preserved message text
+                    Text(
+                        text = msg.currentText,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    // Notification preview image if captured (loaded off main thread via Coil)
+                    val previewPath = msg.previewImagePath
+                    if (!previewPath.isNullOrBlank() && !previewLoadFailed) {
+                        Spacer(Modifier.height(10.dp))
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(File(previewPath))
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "Captured notification preview image",
+                            contentScale = ContentScale.Crop,
+                            onError = { previewLoadFailed = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 220.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onOpenImage(previewPath) }
+                        )
+                    }
+
+                    // Original text / chronological revision history accordion for edited messages
+                    if (msg.isEdited) {
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = EditedContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, EditedAmber.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showRevisions = !showRevisions }
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = EditedAmber,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        val revCount = item.revisions.size.coerceAtLeast(1)
+                                        Text(
+                                            text = "Edit history ($revCount edit${if (revCount > 1) "s" else ""})",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = EditedAmber
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (showRevisions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = "Toggle edit history",
+                                        tint = EditedAmber,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = showRevisions) {
+                                    Column(modifier = Modifier.padding(top = 8.dp)) {
+                                        Text(
+                                            text = "Original: ${msg.originalText}",
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                textDecoration = TextDecoration.LineThrough
+                                            ),
+                                            color = TextSecondary
+                                        )
+                                        val sorted = remember(item.revisions) {
+                                            item.revisions.sortedBy { it.changedAt }
+                                        }
+                                        // Show intermediate revisions without duplicating the current top-level text
+                                        val intermediate = if (sorted.size > 1) sorted.dropLast(1) else emptyList()
+                                        if (intermediate.isNotEmpty()) {
                                             Spacer(Modifier.height(6.dp))
-                                            Text(
-                                                text = "${VaultFormatters.formatMessageClock(rev.changedAt)} → ${rev.newText}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextSecondary
-                                            )
+                                            HorizontalDivider(color = EditedAmber.copy(alpha = 0.2f))
+                                            intermediate.forEach { rev ->
+                                                Spacer(Modifier.height(6.dp))
+                                                Text(
+                                                    text = "${VaultFormatters.formatMessageClock(rev.changedAt, is24Hour)} → ${rev.newText}",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        textDecoration = TextDecoration.LineThrough
+                                                    ),
+                                                    color = TextSecondary
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun FullscreenImageDialog(
-    filePath: String,
-    onDismiss: () -> Unit,
-    onShare: () -> Unit
-) {
-    val context = LocalContext.current
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.96f))
-        ) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(File(filePath))
-                    .crossfade(true)
-                    .build(),
-                contentDescription = "Full size vaulted image",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(OneUiCardElevated.copy(alpha = 0.85f))
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
-                }
-                IconButton(
-                    onClick = onShare,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(OneUiCardElevated.copy(alpha = 0.85f))
-                ) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Share image", tint = OneUiBlue)
                 }
             }
         }

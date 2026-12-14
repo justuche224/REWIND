@@ -57,9 +57,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.ConversationEntity
 import com.example.ui.ChatFilter
 import com.example.ui.ChatsUiState
@@ -67,9 +69,11 @@ import com.example.ui.components.DeletedPill
 import com.example.ui.components.EditedPill
 import com.example.ui.components.ListenerStatusPill
 import com.example.ui.components.OneUiGroupCard
+import com.example.ui.components.OneUiGroupedListItem
 import com.example.ui.components.SectionLabel
 import com.example.ui.components.VaultAvatar
 import com.example.ui.components.VaultFormatters
+import com.example.ui.components.rememberIs24HourFormat
 import com.example.ui.theme.DeletedContainer
 import com.example.ui.theme.DeletedCoral
 import com.example.ui.theme.EditedAmber
@@ -89,6 +93,7 @@ fun ChatsScreen(
     uiState: ChatsUiState,
     hasNotificationAccess: Boolean,
     isListenerConnected: Boolean,
+    isBatteryUnrestricted: Boolean,
     watchedFolderCount: Int,
     hasDismissedSetupBanner: Boolean,
     onSearchChange: (String) -> Unit,
@@ -105,24 +110,25 @@ fun ChatsScreen(
 ) {
     var actionTarget by remember { mutableStateOf<ConversationEntity?>(null) }
     var deleteConfirmId by remember { mutableStateOf<Long?>(null) }
+    val is24Hour = rememberIs24HourFormat()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.Top
     ) {
         // Spacious One UI Top Header
         item(key = "header") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 4.dp, start = 4.dp, end = 4.dp),
+                    .padding(top = 8.dp, bottom = 14.dp, start = 4.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column {
                     Text(
-                        text = "Rewind",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -141,22 +147,26 @@ fun ChatsScreen(
 
         // Permission / Setup Checklist Card
         item(key = "setup_checklist") {
-            val showChecklist = !hasNotificationAccess || (!hasDismissedSetupBanner && watchedFolderCount == 0)
+            val needsOptional = watchedFolderCount == 0 || !isBatteryUnrestricted
+            val showChecklist = !hasNotificationAccess || (!hasDismissedSetupBanner && needsOptional)
             AnimatedVisibility(visible = showChecklist) {
-                SetupChecklistCard(
-                    hasNotificationAccess = hasNotificationAccess,
-                    watchedFolderCount = watchedFolderCount,
-                    onOpenNotificationSettings = onOpenNotificationSettings,
-                    onPickSafFolder = onPickSafFolder,
-                    onOpenBatterySettings = onOpenBatterySettings,
-                    onDismiss = if (hasNotificationAccess) onDismissSetupBanner else null
-                )
+                Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                    SetupChecklistCard(
+                        hasNotificationAccess = hasNotificationAccess,
+                        isBatteryUnrestricted = isBatteryUnrestricted,
+                        watchedFolderCount = watchedFolderCount,
+                        onOpenNotificationSettings = onOpenNotificationSettings,
+                        onPickSafFolder = onPickSafFolder,
+                        onOpenBatterySettings = onOpenBatterySettings,
+                        onDismiss = if (hasNotificationAccess) onDismissSetupBanner else null
+                    )
+                }
             }
         }
 
         // Vault Telemetry Strip
         item(key = "stats_strip") {
-            OneUiGroupCard {
+            OneUiGroupCard(modifier = Modifier.padding(bottom = 12.dp)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -203,10 +213,11 @@ fun ChatsScreen(
                 onValueChange = onSearchChange,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(bottom = 12.dp)
                     .testTag("chats_search_input"),
                 placeholder = {
                     Text(
-                        text = "Search messages, people, or groups",
+                        text = stringResource(R.string.search_chats_hint),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextTertiary
                     )
@@ -244,6 +255,7 @@ fun ChatsScreen(
         // Status + App Filter Chips
         item(key = "filters") {
             LazyRow(
+                modifier = Modifier.padding(bottom = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(horizontal = 2.dp)
             ) {
@@ -373,22 +385,21 @@ fun ChatsScreen(
                 SectionLabel("Conversations (${uiState.conversations.size})")
             }
 
-            item(key = "conversations_card") {
-                OneUiGroupCard {
-                    uiState.conversations.forEachIndexed { index, conversation ->
-                        ConversationRow(
-                            conversation = conversation,
-                            onClick = { onOpenConversation(conversation.id) },
-                            onLongClick = { actionTarget = conversation }
-                        )
-                        if (index < uiState.conversations.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 78.dp, end = 16.dp),
-                                color = OneUiDivider,
-                                thickness = 1.dp
-                            )
-                        }
-                    }
+            itemsIndexed(
+                items = uiState.conversations,
+                key = { _, conv -> conv.id }
+            ) { index, conversation ->
+                OneUiGroupedListItem(
+                    index = index,
+                    totalCount = uiState.conversations.size,
+                    dividerStartPadding = 78.dp
+                ) {
+                    ConversationRow(
+                        conversation = conversation,
+                        is24Hour = is24Hour,
+                        onClick = { onOpenConversation(conversation.id) },
+                        onLongClick = { actionTarget = conversation }
+                    )
                 }
             }
         }
@@ -494,6 +505,7 @@ private fun StatCell(
 @Composable
 private fun SetupChecklistCard(
     hasNotificationAccess: Boolean,
+    isBatteryUnrestricted: Boolean,
     watchedFolderCount: Int,
     onOpenNotificationSettings: () -> Unit,
     onPickSafFolder: () -> Unit,
@@ -533,7 +545,7 @@ private fun SetupChecklistCard(
                 if (onDismiss != null) {
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.testTag("dismiss_setup_card_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -574,9 +586,13 @@ private fun SetupChecklistCard(
 
             ChecklistActionRow(
                 icon = Icons.Rounded.BatteryChargingFull,
-                title = "Keep Listener Awake",
-                subtitle = "Set Rewind battery to Unrestricted on Samsung One UI",
-                actionLabel = "Settings",
+                title = if (isBatteryUnrestricted) "Battery Unrestricted" else "Keep Listener Awake",
+                subtitle = if (isBatteryUnrestricted) {
+                    "Rewind is exempted from battery sleep restrictions"
+                } else {
+                    "Set Rewind battery to Unrestricted on Samsung One UI"
+                },
+                actionLabel = if (isBatteryUnrestricted) "Done" else "Settings",
                 accent = LiveEmerald,
                 tag = "setup_battery_button",
                 onClick = onOpenBatterySettings
@@ -637,6 +653,7 @@ private fun ChecklistActionRow(
 @Composable
 private fun ConversationRow(
     conversation: ConversationEntity,
+    is24Hour: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -683,7 +700,7 @@ private fun ConversationRow(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = VaultFormatters.formatConversationTime(conversation.lastTimestamp),
+                    text = VaultFormatters.formatConversationTime(conversation.lastTimestamp, is24Hour),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextTertiary
                 )

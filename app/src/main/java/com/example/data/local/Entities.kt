@@ -146,3 +146,9 @@ data class WatchedFolderEntity(
     val filesBackedUpCount: Int = 0,
     val isEnabled: Boolean = true
 )
+
+@Entity(tableName = "dismissed_media")
+data class DismissedMediaEntity(
+    @PrimaryKey val originUri: String,
+    val dismissedAt: Long = System.currentTimeMillis()
+)

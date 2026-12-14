@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
+import android.text.format.DateFormat
+import android.util.LruCache
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -18,23 +20,25 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -69,7 +73,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
-import kotlin.math.abs
+import java.util.TimeZone
 
 @Composable
 fun OneUiGroupCard(
@@ -84,6 +88,46 @@ fun OneUiGroupCard(
         border = BorderStroke(1.dp, OneUiDivider)
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/**
+ * Virtualization-friendly row container that recreates the Samsung One UI grouped card aesthetic
+ * inside top-level LazyColumn itemsIndexed blocks.
+ */
+@Composable
+fun OneUiGroupedListItem(
+    index: Int,
+    totalCount: Int,
+    modifier: Modifier = Modifier,
+    containerColor: Color = OneUiCard,
+    dividerStartPadding: Dp = 16.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val isFirst = index == 0
+    val isLast = index == totalCount - 1
+    val shape = RoundedCornerShape(
+        topStart = if (isFirst) 26.dp else 0.dp,
+        topEnd = if (isFirst) 26.dp else 0.dp,
+        bottomStart = if (isLast) 26.dp else 0.dp,
+        bottomEnd = if (isLast) 26.dp else 0.dp
+    )
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = containerColor
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            content()
+            if (!isLast) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = dividerStartPadding, end = 16.dp),
+                    color = OneUiDivider,
+                    thickness = 1.dp
+                )
+            }
+        }
     }
 }
 
@@ -194,61 +238,70 @@ fun VaultAvatar(
     packageNameForBadge: String? = null
 ) {
     val context = LocalContext.current
-    val avatarFile = avatarPath?.let { File(it) }?.takeIf { it.exists() }
-    val palette = listOf(
-        OneUiBlue to OneUiBlueContainer,
-        LiveEmerald to LiveContainer,
-        MediaViolet to Color(0xFF221A3B),
-        EditedAmber to EditedContainer,
-        DeletedCoral to DeletedContainer
-    )
-    val (fg, bg) = palette[abs(title.hashCode()) % palette.size]
+    val palette = remember {
+        listOf(
+            OneUiBlue to OneUiBlueContainer,
+            LiveEmerald to LiveContainer,
+            MediaViolet to Color(0xFF221A3B),
+            EditedAmber to EditedContainer,
+            DeletedCoral to DeletedContainer
+        )
+    }
+    // Safe modulo: never throws IndexOutOfBoundsException even if hashCode() == Int.MIN_VALUE
+    val paletteIndex = Math.floorMod(title.hashCode(), palette.size)
+    val (fg, bg) = palette[paletteIndex]
+
+    var imageLoadFailed by remember(avatarPath) { mutableStateOf(false) }
 
     Box(modifier = Modifier.size(size)) {
-        if (avatarFile != null) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(avatarFile)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = "$title avatar",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(size)
-                    .clip(CircleShape)
-                    .border(1.dp, OneUiDivider, CircleShape)
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(size)
-                    .clip(CircleShape)
-                    .background(bg)
-                    .border(1.dp, fg.copy(alpha = 0.25f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                if (isGroup) {
-                    Icon(
-                        imageVector = Icons.Rounded.Group,
-                        contentDescription = "Group conversation",
-                        tint = fg,
-                        modifier = Modifier.size(size * 0.48f)
-                    )
-                } else {
-                    val initials = title
+        // Fallback initials/group avatar stays underneath; Coil loads file off main thread without File.exists()
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(bg)
+                .border(1.dp, fg.copy(alpha = 0.25f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (isGroup) {
+                Icon(
+                    imageVector = Icons.Rounded.Group,
+                    contentDescription = "Group conversation",
+                    tint = fg,
+                    modifier = Modifier.size(size * 0.48f)
+                )
+            } else {
+                val initials = remember(title) {
+                    title
                         .trim()
                         .split(Regex("\\s+"))
                         .take(2)
                         .mapNotNull { it.firstOrNull()?.uppercaseChar() }
                         .joinToString("")
                         .ifBlank { "?" }
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = fg
-                    )
                 }
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = fg
+                )
             }
+        }
+
+        if (!avatarPath.isNullOrBlank() && !imageLoadFailed) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(File(avatarPath))
+                    .crossfade(true)
+                    .build(),
+                contentDescription = "$title avatar",
+                contentScale = ContentScale.Crop,
+                onError = { imageLoadFailed = true },
+                modifier = Modifier
+                    .size(size)
+                    .clip(CircleShape)
+                    .border(1.dp, OneUiDivider, CircleShape)
+            )
         }
 
         if (packageNameForBadge != null) {
@@ -308,13 +361,30 @@ fun AppIconImage(
     }
 }
 
+private object AppIconMemoryCache {
+    private val cache = LruCache<String, ImageBitmap>(150)
+
+    fun get(packageName: String): ImageBitmap? = cache.get(packageName)
+
+    fun put(packageName: String, bitmap: ImageBitmap) {
+        cache.put(packageName, bitmap)
+    }
+}
+
 @Composable
 fun rememberAppIconBitmap(packageName: String): ImageBitmap? {
     val context = LocalContext.current
+    val cached = remember(packageName) { AppIconMemoryCache.get(packageName) }
+    if (cached != null) return cached
+
     val state by produceState<ImageBitmap?>(initialValue = null, key1 = packageName) {
-        value = withContext(Dispatchers.IO) {
+        val loaded = withContext(Dispatchers.IO) {
             loadAppIconBitmap(context, packageName)?.asImageBitmap()
         }
+        if (loaded != null) {
+            AppIconMemoryCache.put(packageName, loaded)
+        }
+        value = loaded
     }
     return state
 }
@@ -334,12 +404,21 @@ private fun loadAppIconBitmap(context: Context, packageName: String): Bitmap? {
     }.getOrNull()
 }
 
-object VaultFormatters {
-    private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-    private val dayMonthFormat = SimpleDateFormat("MMM d", Locale.getDefault())
-    private val fullDateTimeFormat = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
+@Composable
+fun rememberIs24HourFormat(): Boolean {
+    val context = LocalContext.current
+    return remember(context) { DateFormat.is24HourFormat(context) }
+}
 
-    fun formatConversationTime(timestampMs: Long): String {
+object VaultFormatters {
+    private fun formatWithPattern(pattern: String, timestampMs: Long): String {
+        val formatter = SimpleDateFormat(pattern, Locale.getDefault()).apply {
+            timeZone = TimeZone.getDefault()
+        }
+        return formatter.format(Date(timestampMs))
+    }
+
+    fun formatConversationTime(timestampMs: Long, is24Hour: Boolean = true): String {
         if (timestampMs <= 0L) return ""
         val now = Calendar.getInstance()
         val then = Calendar.getInstance().apply { timeInMillis = timestampMs }
@@ -347,20 +426,50 @@ object VaultFormatters {
             now.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
             now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)
         ) {
-            timeFormat.format(Date(timestampMs))
+            formatMessageClock(timestampMs, is24Hour)
         } else {
-            dayMonthFormat.format(Date(timestampMs))
+            formatWithPattern("MMM d", timestampMs)
         }
     }
 
-    fun formatMessageClock(timestampMs: Long): String {
+    fun formatMessageClock(timestampMs: Long, is24Hour: Boolean = true): String {
         if (timestampMs <= 0L) return ""
-        return timeFormat.format(Date(timestampMs))
+        return formatWithPattern(if (is24Hour) "HH:mm" else "h:mm a", timestampMs)
     }
 
-    fun formatFullDateTime(timestampMs: Long): String {
+    fun formatFullDateTime(timestampMs: Long, is24Hour: Boolean = true): String {
         if (timestampMs <= 0L) return "Never"
-        return fullDateTimeFormat.format(Date(timestampMs))
+        return formatWithPattern(if (is24Hour) "MMM d, HH:mm" else "MMM d, h:mm a", timestampMs)
+    }
+
+    fun dayBucketKey(timestampMs: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = timestampMs }
+        return cal.get(Calendar.YEAR) * 1000 + cal.get(Calendar.DAY_OF_YEAR)
+    }
+
+    fun formatDateDivider(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        if (timestampMs <= 0L) return ""
+        val now = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val then = Calendar.getInstance().apply { timeInMillis = timestampMs }
+
+        val sameYear = now.get(Calendar.YEAR) == then.get(Calendar.YEAR)
+        if (sameYear && now.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)) {
+            return "Today"
+        }
+
+        val yesterday = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+        if (
+            yesterday.get(Calendar.YEAR) == then.get(Calendar.YEAR) &&
+            yesterday.get(Calendar.DAY_OF_YEAR) == then.get(Calendar.DAY_OF_YEAR)
+        ) {
+            return "Yesterday"
+        }
+
+        return if (sameYear) {
+            formatWithPattern("EEE, MMM d", timestampMs)
+        } else {
+            formatWithPattern("MMM d, yyyy", timestampMs)
+        }
     }
 
     fun formatBytes(bytes: Long): String {
