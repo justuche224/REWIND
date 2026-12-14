@@ -26,12 +26,18 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -113,8 +119,13 @@ private sealed interface ThreadListItem {
 fun ThreadDetailScreen(
     conversation: ConversationEntity?,
     messages: List<MessageWithRevisions>,
+    isConversationIgnored: Boolean = false,
+    showBackButton: Boolean = true,
     onBack: () -> Unit,
     onTogglePin: () -> Unit,
+    onToggleIgnoreChat: () -> Unit,
+    onExportThreadTxt: () -> Unit,
+    onExportThreadJson: () -> Unit,
     onDeleteThread: () -> Unit,
     onShareImagePath: (String) -> Unit,
     onOpenImageExternal: (String) -> Unit,
@@ -126,6 +137,7 @@ fun ThreadDetailScreen(
     val listState = rememberLazyListState()
 
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var fullscreenImagePath by remember { mutableStateOf<String?>(null) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -199,14 +211,16 @@ fun ThreadDetailScreen(
                     titleContentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag("thread_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back to chats"
-                        )
+                    if (showBackButton) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag("thread_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back to chats"
+                            )
+                        }
                     }
                 },
                 title = {
@@ -265,15 +279,88 @@ fun ThreadDetailScreen(
                                 tint = if (conversation.isPinned) OneUiBlue else TextSecondary
                             )
                         }
-                        IconButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.testTag("thread_delete_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete conversation",
-                                tint = TextSecondary
-                            )
+                        Box {
+                            IconButton(
+                                onClick = { showOverflowMenu = true },
+                                modifier = Modifier.testTag("thread_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "More thread options",
+                                    tint = TextSecondary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                                containerColor = OneUiCardElevated
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Export as Text (.txt)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Description,
+                                            contentDescription = null,
+                                            tint = OneUiBlue
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onExportThreadTxt()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export as JSON (.json)") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Description,
+                                            contentDescription = null,
+                                            tint = EditedAmber
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onExportThreadJson()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (isConversationIgnored) "Resume Archiving Chat" else "Mute / Ignore Chat"
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (isConversationIgnored) {
+                                                Icons.Rounded.NotificationsActive
+                                            } else {
+                                                Icons.Rounded.NotificationsOff
+                                            },
+                                            contentDescription = null,
+                                            tint = if (isConversationIgnored) OneUiBlue else TextSecondary
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onToggleIgnoreChat()
+                                    }
+                                )
+                                HorizontalDivider(color = OneUiDivider)
+                                DropdownMenuItem(
+                                    text = { Text("Delete Conversation", color = DeletedCoral) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = DeletedCoral
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showDeleteConfirm = true
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -285,6 +372,40 @@ fun ThreadDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            if (isConversationIgnored && conversation != null) {
+                Surface(
+                    color = OneUiCard,
+                    border = BorderStroke(1.dp, OneUiDivider),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsOff,
+                            contentDescription = null,
+                            tint = EditedAmber,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "This chat is muted — new messages won't be archived.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onToggleIgnoreChat) {
+                            Text("Resume", color = OneUiBlue)
+                        }
+                    }
+                }
+            }
             AnimatedVisibility(visible = showSearchBar) {
                 OutlinedTextField(
                     value = searchQuery,

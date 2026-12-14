@@ -126,6 +126,23 @@ class MainActivity : FragmentActivity() {
                                 } else {
                                     viewModel.showMessage("Set up a fingerprint, face unlock, or screen lock in Android Settings first")
                                 }
+                            },
+                            onRequestWipeVault = {
+                                if (settings.biometricLockEnabled && biometricAvailable) {
+                                    BiometricLockHelper.authenticate(
+                                        activity = this,
+                                        title = "Confirm Vault Wipe",
+                                        subtitle = "Verify your identity to permanently erase all archived data",
+                                        onSuccess = { viewModel.wipeEntireVault() },
+                                        onFailure = { msg ->
+                                            if (!msg.isNullOrBlank()) {
+                                                viewModel.showMessage(msg)
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    viewModel.wipeEntireVault()
+                                }
                             }
                         )
                     }

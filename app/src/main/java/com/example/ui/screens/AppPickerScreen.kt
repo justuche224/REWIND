@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,19 +20,21 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.MonitoredAppEntity
@@ -46,6 +51,9 @@ import com.example.ui.components.AppIconImage
 import com.example.ui.components.OneUiGroupCard
 import com.example.ui.components.OneUiGroupedListItem
 import com.example.ui.components.SectionLabel
+import com.example.ui.theme.DeletedContainer
+import com.example.ui.theme.DeletedCoral
+import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.OneUiBlue
 import com.example.ui.theme.OneUiBlueContainer
 import com.example.ui.theme.OneUiCard
@@ -64,9 +72,11 @@ private enum class AppListFilter(val label: String) {
 fun AppPickerScreen(
     apps: List<MonitoredAppEntity>,
     searchQuery: String,
+    hasNotificationAccess: Boolean,
     onSearchChange: (String) -> Unit,
     onToggleApp: (String, Boolean) -> Unit,
     onRefreshApps: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var filter by remember { mutableStateOf(AppListFilter.ALL) }
@@ -99,18 +109,18 @@ fun AppPickerScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 14.dp, start = 4.dp),
+                    .padding(top = 8.dp, bottom = 12.dp, start = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Monitored Apps",
                         style = MaterialTheme.typography.displaySmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "$enabledCount of ${apps.size} apps enabled",
+                        text = "$enabledCount selected • Choose which apps Rewind saves",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -128,13 +138,50 @@ fun AppPickerScreen(
             }
         }
 
+        if (!hasNotificationAccess) {
+            item(key = "apps_access_banner") {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = DeletedContainer.copy(alpha = 0.6f),
+                    border = BorderStroke(1.dp, DeletedCoral.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = DeletedCoral,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "Turn on Notification Access so selected apps start archiving.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onOpenNotificationSettings) {
+                            Text("Enable", color = DeletedCoral, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "apps_search") {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp)
+                    .padding(bottom = 10.dp)
                     .testTag("apps_search_input"),
                 placeholder = {
                     Text(
@@ -287,15 +334,16 @@ private fun MonitoredAppRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            val subtitle = if (app.capturedCount > 0) {
-                "${app.capturedCount} archived • ${app.packageName}"
-            } else {
-                app.packageName
+            val statusText = when {
+                app.capturedCount > 0 && app.isEnabled -> "${app.capturedCount} archived • Active"
+                app.capturedCount > 0 -> "${app.capturedCount} archived • Paused"
+                app.isEnabled -> "Archiving notifications"
+                else -> "Not monitored"
             }
             Text(
-                text = subtitle,
+                text = statusText,
                 style = MaterialTheme.typography.labelSmall,
-                color = TextTertiary,
+                color = if (app.isEnabled) LiveEmerald else TextTertiary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

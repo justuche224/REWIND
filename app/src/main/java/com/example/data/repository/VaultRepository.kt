@@ -6,14 +6,18 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.example.data.local.ConversationEntity
 import com.example.data.local.EchoVaultDao
+import com.example.data.local.IgnoredConversationEntity
 import com.example.data.local.MediaAssetEntity
 import com.example.data.local.MessageWithRevisions
 import com.example.data.local.MonitoredAppEntity
 import com.example.data.local.WatchedFolderEntity
 import com.example.data.prefs.VaultPreferences
 import com.example.data.prefs.VaultSettings
+import com.example.data.storage.VaultBackupManager
 import com.example.data.storage.VaultFileManager
+import com.example.data.storage.VaultRestoreSummary
 import com.example.data.storage.VaultStorageStats
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -25,6 +29,7 @@ class VaultRepository(
     val preferences: VaultPreferences,
     val fileManager: VaultFileManager
 ) {
+    val backupManager: VaultBackupManager = VaultBackupManager(context, dao)
     companion object {
         val DEFAULT_MESSAGING_PACKAGES: Set<String> = setOf(
             "com.whatsapp",
@@ -55,6 +60,7 @@ class VaultRepository(
     }
 
     val conversations: Flow<List<ConversationEntity>> = dao.observeConversations()
+    val ignoredConversations: Flow<List<IgnoredConversationEntity>> = dao.observeIgnoredConversations()
     val allMedia: Flow<List<MediaAssetEntity>> = dao.observeAllMedia()
     val monitoredApps: Flow<List<MonitoredAppEntity>> = dao.observeMonitoredApps()
     val watchedFolders: Flow<List<WatchedFolderEntity>> = dao.observeWatchedFolders()
@@ -116,10 +122,50 @@ class VaultRepository(
         dao.setConversationPinned(conversationId, !currentlyPinned)
     }
 
+    suspend fun setConversationsPinned(ids: List<Long>, pinned: Boolean) {
+        if (ids.isEmpty()) return
+        dao.setConversationsPinned(ids, pinned)
+    }
+
     suspend fun deleteConversation(conversationId: Long) = withContext(Dispatchers.IO) {
         val safePaths = dao.deleteConversationAtomic(conversationId)
         safePaths.forEach { fileManager.deleteFileQuietly(it) }
         pruneUnusedAvatars()
+    }
+
+    suspend fun deleteConversations(conversationIds: List<Long>) = withContext(Dispatchers.IO) {
+        if (conversationIds.isEmpty()) return@withContext
+        val safePaths = dao.deleteConversationsAtomic(conversationIds)
+        safePaths.forEach { fileManager.deleteFileQuietly(it) }
+        pruneUnusedAvatars()
+    }
+
+    suspend fun ignoreConversation(conversation: ConversationEntity) = withContext(Dispatchers.IO) {
+        dao.insertIgnoredConversation(
+            IgnoredConversationEntity(
+                conversationKey = conversation.conversationKey,
+                packageName = conversation.packageName,
+                appName = conversation.appName,
+                title = conversation.title
+            )
+        )
+    }
+
+    suspend fun ignoreConversations(conversations: List<ConversationEntity>) = withContext(Dispatchers.IO) {
+        for (conv in conversations) {
+            dao.insertIgnoredConversation(
+                IgnoredConversationEntity(
+                    conversationKey = conv.conversationKey,
+                    packageName = conv.packageName,
+                    appName = conv.appName,
+                    title = conv.title
+                )
+            )
+        }
+    }
+
+    suspend fun unignoreConversation(conversationKey: String) = withContext(Dispatchers.IO) {
+        dao.deleteIgnoredConversation(conversationKey)
     }
 
     suspend fun deleteMediaAsset(id: Long) = withContext(Dispatchers.IO) {
@@ -129,10 +175,30 @@ class VaultRepository(
         }
     }
 
+    suspend fun deleteMediaAssets(assetIds: List<Long>) = withContext(Dispatchers.IO) {
+        if (assetIds.isEmpty()) return@withContext
+        val safePaths = dao.deleteMediaAssetsAtomic(assetIds)
+        safePaths.forEach { fileManager.deleteFileQuietly(it) }
+    }
+
     suspend fun clearMediaCache(source: String): Int = withContext(Dispatchers.IO) {
         val result = dao.clearMediaBySourceAtomic(source)
         result.pathsToDelete.forEach { fileManager.deleteFileQuietly(it) }
         result.removedCount
+    }
+
+    suspend fun exportThread(conversationId: Long, uri: Uri, asJson: Boolean): Int =
+        backupManager.exportThreadToUri(conversationId, uri, asJson)
+
+    suspend fun exportEncryptedBackup(uri: Uri, passphrase: String): Int =
+        backupManager.exportEncryptedVaultToUri(uri, passphrase)
+
+    suspend fun importEncryptedBackup(uri: Uri, passphrase: String): VaultRestoreSummary =
+        backupManager.importEncryptedVaultFromUri(uri, passphrase)
+
+    suspend fun wipeEntireVault() = withContext(Dispatchers.IO) {
+        dao.wipeVaultDataAtomic()
+        fileManager.wipeAllVaultFiles()
     }
 
     suspend fun addWatchedFolder(treeUri: String, displayName: String) = withContext(Dispatchers.IO) {

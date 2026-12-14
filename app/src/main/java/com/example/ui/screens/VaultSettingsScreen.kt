@@ -23,20 +23,23 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoDelete
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Fingerprint
-import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -54,17 +57,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.IgnoredConversationEntity
 import com.example.data.local.MediaAssetEntity
 import com.example.data.local.WatchedFolderEntity
 import com.example.data.prefs.VaultSettings
 import com.example.data.storage.VaultStorageStats
+import com.example.ui.components.IgnoredChatsDialog
 import com.example.ui.components.ListenerStatusPill
 import com.example.ui.components.OneUiGroupCard
 import com.example.ui.components.SectionLabel
 import com.example.ui.components.StatusPill
 import com.example.ui.components.VaultFormatters
+import com.example.ui.components.WipeVaultConfirmDialog
 import com.example.ui.components.rememberIs24HourFormat
 import com.example.ui.theme.DeletedCoral
 import com.example.ui.theme.EditedAmber
@@ -74,7 +79,6 @@ import com.example.ui.theme.LiveEmerald
 import com.example.ui.theme.MediaViolet
 import com.example.ui.theme.OneUiBlue
 import com.example.ui.theme.OneUiBlueContainer
-import com.example.ui.theme.OneUiCard
 import com.example.ui.theme.OneUiCardElevated
 import com.example.ui.theme.OneUiDivider
 import com.example.ui.theme.TextSecondary
@@ -86,27 +90,35 @@ fun VaultSettingsScreen(
     hasNotificationAccess: Boolean,
     isListenerConnected: Boolean,
     isBatteryUnrestricted: Boolean,
+    hasPostNotificationPermission: Boolean,
     biometricAvailable: Boolean,
     watchedFolders: List<WatchedFolderEntity>,
+    ignoredConversations: List<IgnoredConversationEntity>,
     storageStats: VaultStorageStats,
     isScanningSaf: Boolean,
     onOpenNotificationSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
-    onAddSafFolder: () -> Unit,
-    onToggleSafFolder: (String, Boolean) -> Unit,
-    onRemoveSafFolder: (String) -> Unit,
+    onOpenMediaFolderGuide: () -> Unit,
+    onOpenSafScanRules: () -> Unit,
     onScanSafNow: () -> Unit,
     onToggleAutoScanSaf: (Boolean) -> Unit,
     onToggleBiometricLock: (Boolean) -> Unit,
     onSelectLockTimeout: (Int) -> Unit,
     onToggleFlagSecure: (Boolean) -> Unit,
     onToggleSkipOtp: (Boolean) -> Unit,
+    onToggleAlertOnDeleteOrEdit: (Boolean) -> Unit,
+    onUnignoreConversation: (IgnoredConversationEntity) -> Unit,
+    onStartExportEncryptedBackup: () -> Unit,
+    onStartImportEncryptedBackup: () -> Unit,
+    onWipeEntireVault: () -> Unit,
     onSelectRetentionDays: (Int) -> Unit,
     onRunCleanupNow: () -> Unit,
     onClearMediaSource: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var clearConfirmSource by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showIgnoredDialog by remember { mutableStateOf(false) }
+    var showWipeConfirm by remember { mutableStateOf(false) }
     val is24Hour = rememberIs24HourFormat()
 
     LazyColumn(
@@ -121,20 +133,20 @@ fun VaultSettingsScreen(
                     .padding(top = 8.dp, bottom = 6.dp, start = 4.dp)
             ) {
                 Text(
-                    text = "Vault & Privacy",
+                    text = "Settings",
                     style = MaterialTheme.typography.displaySmall,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "100% private on-device storage • No cloud sync or backup",
+                    text = "100% private on-device • No cloud sync or tracking",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
             }
         }
 
-        // ---- Background Listener Health ----
-        item(key = "section_service") { SectionLabel("Background Capture") }
+        // ---- Capture & Background Reliability ----
+        item(key = "section_service") { SectionLabel("Capture & Reliability") }
         item(key = "card_service") {
             OneUiGroupCard {
                 Row(
@@ -153,17 +165,18 @@ fun VaultSettingsScreen(
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Notification Listener", style = MaterialTheme.typography.titleMedium)
+                        Text("Notification Access", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (hasNotificationAccess) {
-                                "Permission granted — tap to manage in Android Settings"
+                                "Granted — tap to manage in Android Settings"
                             } else {
-                                "Tap to grant Notification Access"
+                                "Required so Rewind can archive incoming messages"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
                     ListenerStatusPill(
                         hasAccess = hasNotificationAccess,
                         isConnected = isListenerConnected
@@ -188,12 +201,12 @@ fun VaultSettingsScreen(
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Battery Optimization", style = MaterialTheme.typography.titleMedium)
+                        Text("Background Battery", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (isBatteryUnrestricted) {
-                                "Unrestricted — background listener stays awake"
+                                "Unrestricted — Rewind stays active when screen is off"
                             } else {
-                                "Set Rewind to Unrestricted so One UI won't sleep the listener"
+                                "Allow unrestricted battery use so Android won't pause Rewind"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
@@ -201,128 +214,97 @@ fun VaultSettingsScreen(
                     }
                     Spacer(Modifier.width(8.dp))
                     StatusPill(
-                        label = if (isBatteryUnrestricted) "Unrestricted" else "Optimized",
+                        label = if (isBatteryUnrestricted) "Unrestricted" else "May Pause",
                         textColor = if (isBatteryUnrestricted) LiveEmerald else EditedAmber,
                         containerColor = if (isBatteryUnrestricted) LiveContainer else EditedContainer
                     )
                 }
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.NotificationsNone,
+                    iconTint = EditedAmber,
+                    title = "Quiet Deletion & Edit Alerts",
+                    subtitle = if (settings.alertOnDeleteOrEdit && !hasPostNotificationPermission) {
+                        "Notification permission is off — tap to allow silent alerts"
+                    } else {
+                        "Show a silent alert whenever a saved message is deleted or edited"
+                    },
+                    checked = settings.alertOnDeleteOrEdit && hasPostNotificationPermission,
+                    onCheckedChange = onToggleAlertOnDeleteOrEdit,
+                    tag = "settings_quiet_alerts_switch"
+                )
             }
         }
 
-        // ---- Watched SAF Folders ----
-        item(key = "section_saf") { SectionLabel("Watched Media Folders (SAF)") }
-        item(key = "card_saf") {
+        // ---- Media Folder Backup (Unified with Media Guide Sheet) ----
+        item(key = "section_media") { SectionLabel("Media Folder Backup") }
+        item(key = "card_media") {
             OneUiGroupCard {
+                val enabledCount = watchedFolders.count { it.isEnabled }
+                SettingsActionRow(
+                    icon = Icons.Rounded.FolderCopy,
+                    iconTint = MediaViolet,
+                    title = "Connected Media Folders",
+                    subtitle = if (watchedFolders.isEmpty()) {
+                        "None connected yet — tap for a step-by-step folder guide"
+                    } else {
+                        val names = watchedFolders.joinToString(", ") { it.displayName }
+                        "$enabledCount active ($names) • Tap to manage or add"
+                    },
+                    tag = "settings_add_folder_button",
+                    onClick = onOpenMediaFolderGuide
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
+                SettingsActionRow(
+                    icon = Icons.Rounded.Tune,
+                    iconTint = OneUiBlue,
+                    title = "Folder Scanner Limits",
+                    subtitle = settings.safScanRules.summaryLabel(),
+                    tag = "settings_saf_rules_button",
+                    onClick = onOpenSafScanRules
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
                 SettingsSwitchRow(
                     icon = Icons.Rounded.Sync,
-                    iconTint = MediaViolet,
-                    title = "Auto-snapshot on media alert",
-                    subtitle = "Scan watched folders automatically when a photo/video notification arrives",
+                    iconTint = OneUiBlue,
+                    title = "Auto-back up when media arrives",
+                    subtitle = "Runs staggered follow-up checks (+3s, +10s, +25s & +45s) after a media notification so auto-downloads aren't missed",
                     checked = settings.autoScanSafOnNotification,
                     onCheckedChange = onToggleAutoScanSaf,
                     tag = "settings_autoscan_saf_switch"
                 )
 
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
-
-                if (watchedFolders.isEmpty()) {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text(
-                            text = "No folders watched yet",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = "Pick folders like Pictures, Downloads, or accessible media directories to copy files into Rewind before senders delete them.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextTertiary
-                        )
-                    }
-                } else {
-                    watchedFolders.forEach { folder ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                if (watchedFolders.isNotEmpty()) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = onScanSafNow,
+                            enabled = !isScanningSaf,
+                            modifier = Modifier.testTag("settings_scan_saf_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Folder,
-                                contentDescription = null,
-                                tint = OneUiBlue,
-                                modifier = Modifier.size(22.dp)
+                            Text(
+                                text = if (isScanningSaf) "Scanning folders..." else "Scan Connected Folders Now",
+                                color = OneUiBlue
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = folder.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${folder.filesBackedUpCount} copied • Last scan: ${VaultFormatters.formatFullDateTime(folder.lastScannedAt, is24Hour)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextTertiary
-                                )
-                            }
-                            Switch(
-                                checked = folder.isEnabled,
-                                onCheckedChange = { onToggleSafFolder(folder.treeUri, it) },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                                    checkedTrackColor = OneUiBlue,
-                                    uncheckedTrackColor = OneUiCardElevated
-                                )
-                            )
-                            IconButton(onClick = { onRemoveSafFolder(folder.treeUri) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Remove watched folder",
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
                         }
-                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    TextButton(
-                        onClick = onAddSafFolder,
-                        modifier = Modifier.testTag("settings_add_folder_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CreateNewFolder,
-                            contentDescription = null,
-                            tint = OneUiBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Add Folder", color = OneUiBlue)
-                    }
-                    TextButton(
-                        onClick = onScanSafNow,
-                        enabled = !isScanningSaf && watchedFolders.isNotEmpty(),
-                        modifier = Modifier.testTag("settings_scan_saf_button")
-                    ) {
-                        Text(
-                            text = if (isScanningSaf) "Scanning..." else "Scan Now",
-                            color = if (watchedFolders.isNotEmpty()) OneUiBlue else TextTertiary
-                        )
                     }
                 }
             }
         }
 
         // ---- Privacy & Biometric Lock ----
-        item(key = "section_security") { SectionLabel("Privacy & Biometric Lock") }
+        item(key = "section_security") { SectionLabel("Privacy & Lock") }
         item(key = "card_security") {
             OneUiGroupCard {
                 SettingsSwitchRow(
@@ -330,9 +312,9 @@ fun VaultSettingsScreen(
                     iconTint = OneUiBlue,
                     title = "Biometric App Lock",
                     subtitle = if (biometricAvailable) {
-                        "Require fingerprint, face, or device PIN to open Rewind"
+                        "Require fingerprint, face unlock, or device PIN to open Rewind"
                     } else {
-                        "No screen lock or biometric enrolled on this device"
+                        "Set up a screen lock (PIN, pattern, or fingerprint) in Android Settings first"
                     },
                     checked = settings.biometricLockEnabled,
                     enabled = biometricAvailable || settings.biometricLockEnabled,
@@ -375,7 +357,7 @@ fun VaultSettingsScreen(
                     icon = Icons.Rounded.ScreenshotMonitor,
                     iconTint = EditedAmber,
                     title = "Block Screenshots & Recents Preview",
-                    subtitle = "Enable Android FLAG_SECURE to hide vault contents in app switcher",
+                    subtitle = "Hide message contents in the app switcher and prevent screenshots",
                     checked = settings.flagSecureEnabled,
                     onCheckedChange = onToggleFlagSecure,
                     tag = "settings_flag_secure_switch"
@@ -386,27 +368,41 @@ fun VaultSettingsScreen(
                 SettingsSwitchRow(
                     icon = Icons.Rounded.Password,
                     iconTint = LiveEmerald,
-                    title = "Skip 2FA & OTP Codes",
-                    subtitle = "Automatically ignore one-time passcodes and verification codes from notifications",
+                    title = "Skip 2FA & Verification Codes",
+                    subtitle = "Automatically ignore one-time login and security codes",
                     checked = settings.skipOtpMessages,
                     onCheckedChange = onToggleSkipOtp,
                     tag = "settings_skip_otp_switch"
                 )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
+                SettingsActionRow(
+                    icon = Icons.Rounded.NotificationsOff,
+                    iconTint = TextSecondary,
+                    title = "Muted & Ignored Chats",
+                    subtitle = if (ignoredConversations.isEmpty()) {
+                        "No chats muted — mute noisy groups or private contacts anytime"
+                    } else {
+                        "${ignoredConversations.size} chat(s) excluded from future archiving"
+                    },
+                    tag = "settings_ignored_chats_row",
+                    onClick = { showIgnoredDialog = true }
+                )
             }
         }
 
-        // ---- Storage & WorkManager Auto-Cleanup ----
+        // ---- Storage & Auto-Cleanup ----
         item(key = "section_storage") { SectionLabel("Storage & Auto-Cleanup") }
         item(key = "card_storage") {
             OneUiGroupCard {
-                // Storage visualization
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        Text("Vault Storage Used", style = MaterialTheme.typography.titleMedium)
+                        Text("Storage Used", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = VaultFormatters.formatBytes(storageStats.totalBytes),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -420,16 +416,15 @@ fun VaultSettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        StorageLegendDot("DB", storageStats.databaseBytes, OneUiBlue)
+                        StorageLegendDot("Messages", storageStats.databaseBytes, OneUiBlue)
                         StorageLegendDot("Avatars", storageStats.avatarsBytes, LiveEmerald)
                         StorageLegendDot("Previews", storageStats.previewsBytes, EditedAmber)
-                        StorageLegendDot("SAF", storageStats.safMediaBytes, MediaViolet)
+                        StorageLegendDot("Folders", storageStats.safMediaBytes, MediaViolet)
                     }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
 
-                // Retention Window Chips
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -440,9 +435,9 @@ fun VaultSettingsScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("Automatic History Retention", style = MaterialTheme.typography.titleMedium)
+                            Text("Keep History For", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                text = "Daily WorkManager cleanup • Last run: ${VaultFormatters.formatFullDateTime(settings.lastCleanupAt, is24Hour)}",
+                                text = "Auto-cleans daily • Last run: ${VaultFormatters.formatFullDateTime(settings.lastCleanupAt, is24Hour)}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextTertiary
                             )
@@ -490,19 +485,56 @@ fun VaultSettingsScreen(
                 ) {
                     TextButton(
                         onClick = {
-                            clearConfirmSource = MediaAssetEntity.SOURCE_NOTIFICATION_PREVIEW to "notification previews"
+                            clearConfirmSource = MediaAssetEntity.SOURCE_NOTIFICATION_PREVIEW to "chat preview images"
                         }
                     ) {
                         Text("Clear Previews", color = DeletedCoral)
                     }
                     TextButton(
                         onClick = {
-                            clearConfirmSource = MediaAssetEntity.SOURCE_SAF_BACKUP to "SAF folder copies"
+                            clearConfirmSource = MediaAssetEntity.SOURCE_SAF_BACKUP to "saved folder media"
                         }
                     ) {
-                        Text("Clear SAF Copies", color = DeletedCoral)
+                        Text("Clear Folder Media", color = DeletedCoral)
                     }
                 }
+            }
+        }
+
+        // ---- Encrypted Backup, Restore & Full Wipe ----
+        item(key = "section_backup") { SectionLabel("Backup & Reset") }
+        item(key = "card_backup") {
+            OneUiGroupCard {
+                SettingsActionRow(
+                    icon = Icons.Rounded.Download,
+                    iconTint = OneUiBlue,
+                    title = "Export Encrypted Backup",
+                    subtitle = "Save a password-protected .rewind backup file to your device",
+                    tag = "settings_export_backup_button",
+                    onClick = onStartExportEncryptedBackup
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
+                SettingsActionRow(
+                    icon = Icons.Rounded.Restore,
+                    iconTint = LiveEmerald,
+                    title = "Restore Encrypted Backup",
+                    subtitle = "Unlock and merge conversations from an existing .rewind file",
+                    tag = "settings_import_backup_button",
+                    onClick = onStartImportEncryptedBackup
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
+                SettingsActionRow(
+                    icon = Icons.Rounded.DeleteForever,
+                    iconTint = DeletedCoral,
+                    title = "Wipe All Saved Data",
+                    subtitle = "Permanently erase all archived chats, edit history, and saved media",
+                    tag = "settings_wipe_vault_button",
+                    onClick = { showWipeConfirm = true }
+                )
             }
         }
 
@@ -516,7 +548,7 @@ fun VaultSettingsScreen(
             title = { Text("Clear all $label?") },
             text = {
                 Text(
-                    "Stored files in Rewind's private cache for $label will be deleted. Original files outside Rewind are untouched.",
+                    "Stored copies inside Rewind for $label will be deleted. Original files elsewhere on your phone are untouched.",
                     color = TextSecondary
                 )
             },
@@ -535,6 +567,24 @@ fun VaultSettingsScreen(
                     Text("Cancel", color = TextSecondary)
                 }
             }
+        )
+    }
+
+    if (showIgnoredDialog) {
+        IgnoredChatsDialog(
+            ignoredConversations = ignoredConversations,
+            onUnignore = onUnignoreConversation,
+            onDismiss = { showIgnoredDialog = false }
+        )
+    }
+
+    if (showWipeConfirm) {
+        WipeVaultConfirmDialog(
+            onConfirm = {
+                showWipeConfirm = false
+                onWipeEntireVault()
+            },
+            onDismiss = { showWipeConfirm = false }
         )
     }
 }

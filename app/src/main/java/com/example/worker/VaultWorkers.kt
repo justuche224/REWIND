@@ -42,6 +42,7 @@ object WorkScheduler {
     private const val WORK_PERIODIC_CLEANUP = "echovault_periodic_cleanup"
     private const val WORK_PERIODIC_SAF_SYNC = "echovault_periodic_saf_sync"
     private const val WORK_IMMEDIATE_SAF_SYNC = "echovault_immediate_saf_sync"
+    private const val WORK_DELAYED_SAF_SYNC = "echovault_delayed_saf_sync"
 
     fun schedulePeriodicCleanup(context: Context) {
         val constraints = Constraints.Builder()
@@ -88,6 +89,17 @@ object WorkScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(
             WORK_IMMEDIATE_SAF_SYNC,
             ExistingWorkPolicy.KEEP,
+            request
+        )
+    }
+
+    fun enqueueDelayedSafScan(context: Context, delaySeconds: Long = 45L) {
+        val request = OneTimeWorkRequestBuilder<SafMediaSyncWorker>()
+            .setInitialDelay(delaySeconds.coerceAtLeast(1L), TimeUnit.SECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            WORK_DELAYED_SAF_SYNC,
+            ExistingWorkPolicy.REPLACE,
             request
         )
     }

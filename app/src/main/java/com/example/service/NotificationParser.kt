@@ -47,6 +47,22 @@ data class ParsedNotificationPayload(
     val indicatesMediaAttachment: Boolean
 )
 
+data class VaultAlertEvent(
+    val conversationId: Long,
+    val appName: String,
+    val conversationTitle: String,
+    val senderName: String,
+    val previewText: String,
+    val isDeleted: Boolean
+)
+
+data class IngestionResult(
+    val anyChanged: Boolean = false,
+    val conversationId: Long? = null,
+    val deletedEvents: List<VaultAlertEvent> = emptyList(),
+    val editedEvents: List<VaultAlertEvent> = emptyList()
+)
+
 class NotificationIngestionEngine(
     private val context: Context,
     private val dao: EchoVaultDao,
@@ -114,7 +130,9 @@ class NotificationIngestionEngine(
         )
 
         private val MEDIA_HINT_KEYWORDS = listOf(
-            "photo", "image", "video", "voice message", "audio", "gif", "sticker", "document", "📷", "🎥", "🎤", "📄"
+            "photo", "image", "pic", "video", "voice message", "voice note", "audio",
+            "gif", "sticker", "document", "pdf", "attachment",
+            "📷", "📸", "🎥", "📹", "🎞", "🎤", "🎙", "🎵", "🔊", "📄", "📎"
         )
 
         fun isDeletionNotice(rawText: String): Boolean {
@@ -384,7 +402,11 @@ class NotificationIngestionEngine(
         )
     }
 
-    suspend fun ingest(payload: ParsedNotificationPayload): Boolean = ingestionMutex.withLock {
+    suspend fun ingest(payload: ParsedNotificationPayload): IngestionResult = ingestionMutex.withLock {
+        if (dao.isConversationIgnored(payload.conversationKey)) {
+            return@withLock IngestionResult()
+        }
+
         val convAvatarPath = payload.conversationAvatar?.let { fileManager.saveAvatarBitmap(it) }
 
         val conversation = dao.getConversationByKey(payload.conversationKey)
@@ -406,7 +428,7 @@ class NotificationIngestionEngine(
             )
             val newId = dao.insertConversation(created)
             if (newId == -1L) {
-                dao.getConversationByKey(payload.conversationKey)?.id ?: return@withLock false
+                dao.getConversationByKey(payload.conversationKey)?.id ?: return@withLock IngestionResult()
             } else {
                 newId
             }
@@ -418,6 +440,8 @@ class NotificationIngestionEngine(
         val recentInConv = dao.getRecentMessagesInConversation(conversationId, limit = 25).toMutableList()
         val recentByKey = dao.getRecentMessagesByNotificationKey(payload.notificationKey).toMutableList()
         var anyChanged = false
+        val deletedEvents = mutableListOf<VaultAlertEvent>()
+        val editedEvents = mutableListOf<VaultAlertEvent>()
 
         for (item in payload.messages) {
             val senderAvatarPath = item.senderAvatar?.let { fileManager.saveAvatarBitmap(it) } ?: convAvatarPath
@@ -461,6 +485,14 @@ class NotificationIngestionEngine(
                     dao.updateMessage(deletedCopy)
                     replaceInList(recentInConv, deletedCopy)
                     replaceInList(recentByKey, deletedCopy)
+                    deletedEvents += VaultAlertEvent(
+                        conversationId = conversationId,
+                        appName = payload.appName,
+                        conversationTitle = payload.conversationTitle,
+                        senderName = target.senderName,
+                        previewText = target.currentText,
+                        isDeleted = true
+                    )
                     anyChanged = true
                 }
                 continue
@@ -561,6 +593,14 @@ class NotificationIngestionEngine(
                 dao.updateMessage(updatedMessage)
                 replaceInList(recentInConv, updatedMessage)
                 replaceInList(recentByKey, updatedMessage)
+                editedEvents += VaultAlertEvent(
+                    conversationId = conversationId,
+                    appName = payload.appName,
+                    conversationTitle = payload.conversationTitle,
+                    senderName = updatedMessage.senderName,
+                    previewText = item.text,
+                    isDeleted = false
+                )
                 anyChanged = true
                 continue
             }
@@ -612,7 +652,12 @@ class NotificationIngestionEngine(
                 avatarPath = convAvatarPath
             )
         }
-        return@withLock anyChanged
+        return@withLock IngestionResult(
+            anyChanged = anyChanged,
+            conversationId = conversationId,
+            deletedEvents = deletedEvents,
+            editedEvents = editedEvents
+        )
     }
 
     private fun replaceInList(list: MutableList<MessageEntity>, updated: MessageEntity) {

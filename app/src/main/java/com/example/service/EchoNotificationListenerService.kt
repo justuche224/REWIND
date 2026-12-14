@@ -12,8 +12,10 @@ import com.example.data.repository.VaultRepository
 import com.example.worker.WorkScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,8 +24,8 @@ import kotlinx.coroutines.launch
 class EchoNotificationListenerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile
-    private var lastSafTriggerMs: Long = 0L
+    private val burstLock = Any()
+    private var mediaBurstJob: Job? = null
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -86,19 +88,49 @@ class EchoNotificationListenerService : NotificationListenerService() {
             appLabel = monitored.appLabel,
             skipOtpMessages = prefs.skipOtpMessages
         ) ?: return
-        val saved = engine.ingest(payload)
+        val result = engine.ingest(payload)
 
-        if (allowAutoSafScan && saved && payload.indicatesMediaAttachment) {
-            val now = System.currentTimeMillis()
-            if (prefs.autoScanSafOnNotification && (now - lastSafTriggerMs) > 20_000L) {
-                lastSafTriggerMs = now
-                WorkScheduler.enqueueImmediateSafScan(applicationContext)
+        if (allowAutoSafScan && prefs.alertOnDeleteOrEdit) {
+            val latestEvent = result.deletedEvents.lastOrNull() ?: result.editedEvents.lastOrNull()
+            if (latestEvent != null) {
+                VaultAlertNotifier.postQuietEventAlert(applicationContext, latestEvent)
+            }
+        }
+
+        if (allowAutoSafScan && result.anyChanged && payload.indicatesMediaAttachment) {
+            if (prefs.autoScanSafOnNotification && dao.getEnabledWatchedFolders().isNotEmpty()) {
+                scheduleAutoDownloadCaptureBurst(app)
+            }
+        }
+    }
+
+    /**
+     * Chat apps often post a media notification before auto-download finishes writing the file.
+     * Run a debounced staggered burst (+3s, +10s, +25s) right inside the active listener plus a
+     * +45s WorkManager sweep so photos, voice notes, and videos are caught as soon as download completes.
+     */
+    private fun scheduleAutoDownloadCaptureBurst(app: EchoVaultApp) {
+        WorkScheduler.enqueueDelayedSafScan(applicationContext, delaySeconds = 45L)
+        synchronized(burstLock) {
+            mediaBurstJob?.cancel()
+            mediaBurstJob = serviceScope.launch {
+                val stepDelaysMs = longArrayOf(3_000L, 7_000L, 15_000L) // t = +3s, +10s, +25s
+                for (waitMs in stepDelaysMs) {
+                    delay(waitMs)
+                    runCatching {
+                        app.safSyncEngine.syncAllEnabledFolders()
+                    }
+                }
             }
         }
     }
 
     override fun onDestroy() {
         _isConnected.value = false
+        synchronized(burstLock) {
+            mediaBurstJob?.cancel()
+            mediaBurstJob = null
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
