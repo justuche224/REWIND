@@ -90,6 +90,7 @@ import com.example.data.local.WatchedFolderEntity
 import com.example.data.prefs.SafScanRules
 import com.example.ui.MediaTab
 import com.example.ui.components.OneUiGroupCard
+import com.example.ui.components.SafFolderPathHelper
 import com.example.ui.components.VaultAudioPlayerCard
 import com.example.ui.components.VaultFormatters
 import com.example.ui.components.ZoomableVaultImage
@@ -397,7 +398,9 @@ fun MediaVaultScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(10.dp))
-                            val names = watchedFolders.joinToString(", ") { it.displayName }
+                            val names = watchedFolders.joinToString(", ") {
+                                SafFolderPathHelper.formatFriendlyFolderName(it.treeUri, it.displayName)
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Watching: $names",
