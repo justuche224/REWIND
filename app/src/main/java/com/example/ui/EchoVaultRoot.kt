@@ -180,7 +180,7 @@ fun EchoVaultRoot(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             runCatching {
-                context.startActivity(Intent.createChooser(intent, "Share from EchoVault"))
+                context.startActivity(Intent.createChooser(intent, "Share from Rewind"))
             }
         } else {
             viewModel.showMessage("Unable to open file for sharing")

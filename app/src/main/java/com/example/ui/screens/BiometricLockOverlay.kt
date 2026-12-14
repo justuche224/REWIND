@@ -76,7 +76,7 @@ fun BiometricLockOverlay(
             Spacer(Modifier.height(24.dp))
 
             Text(
-                text = "EchoVault Locked",
+                text = "Rewind Locked",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
@@ -117,7 +117,7 @@ fun BiometricLockOverlay(
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.size(8.dp))
-                Text("Unlock EchoVault", style = MaterialTheme.typography.labelLarge)
+                Text("Unlock Rewind", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
