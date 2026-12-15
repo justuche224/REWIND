@@ -21,6 +21,7 @@ import com.zynkart.rewind.data.storage.VaultStorageStats
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.service.VaultAlertNotifier
 import com.zynkart.rewind.ui.components.SafFolderPathHelper
+import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.worker.SafSyncLogic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -618,6 +619,12 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun dismissFolderTipsBanner() {
         viewModelScope.launch {
             repository.preferences.setDismissedFolderTipsBanner(true)
+        }
+    }
+
+    fun saveOnboardingStep(step: OnboardingStep) {
+        viewModelScope.launch {
+            repository.preferences.setOnboardingStepId(step.id)
         }
     }
 

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -90,7 +91,8 @@ data class VaultSettings(
     val hasDismissedFolderTipsBanner: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
     val lastCleanupAt: Long = 0L,
-    val safScanRules: SafScanRules = SafScanRules()
+    val safScanRules: SafScanRules = SafScanRules(),
+    val onboardingStepId: String? = null
 ) {
     companion object {
         const val RETENTION_FOREVER = -1
@@ -112,6 +114,7 @@ class VaultPreferences(private val context: Context) {
         val DISMISSED_SETUP = booleanPreferencesKey("dismissed_setup_banner")
         val DISMISSED_FOLDER_TIPS = booleanPreferencesKey("dismissed_folder_tips_banner")
         val COMPLETED_ONBOARDING = booleanPreferencesKey("completed_onboarding")
+        val ONBOARDING_STEP = stringPreferencesKey("onboarding_step")
         val LAST_CLEANUP_AT = longPreferencesKey("last_cleanup_at")
 
         // SAF folder scanner limits & filters
@@ -138,6 +141,7 @@ class VaultPreferences(private val context: Context) {
             hasDismissedSetupBanner = prefs[Keys.DISMISSED_SETUP] ?: false,
             hasDismissedFolderTipsBanner = prefs[Keys.DISMISSED_FOLDER_TIPS] ?: false,
             hasCompletedOnboarding = prefs[Keys.COMPLETED_ONBOARDING] ?: false,
+            onboardingStepId = prefs[Keys.ONBOARDING_STEP],
             lastCleanupAt = prefs[Keys.LAST_CLEANUP_AT] ?: 0L,
             safScanRules = SafScanRules(
                 includeImages = prefs[Keys.SAF_INCLUDE_IMAGES] ?: true,
@@ -192,7 +196,20 @@ class VaultPreferences(private val context: Context) {
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
-        context.vaultDataStore.edit { it[Keys.COMPLETED_ONBOARDING] = completed }
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.COMPLETED_ONBOARDING] = completed
+            if (completed) prefs.remove(Keys.ONBOARDING_STEP)
+        }
+    }
+
+    suspend fun setOnboardingStepId(id: String?) {
+        context.vaultDataStore.edit { prefs ->
+            if (id == null) {
+                prefs.remove(Keys.ONBOARDING_STEP)
+            } else {
+                prefs[Keys.ONBOARDING_STEP] = id
+            }
+        }
     }
 
     suspend fun recordLastCleanupAt(timestamp: Long) {
