@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
+import com.zynkart.rewind.ui.theme.RewindTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -69,21 +70,28 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 enum class GuidedPhase { PREVIEW, CHECKING, SUCCESS, FAILED }
 
+/** Plain (non-Compose-state) flag so a launch marked just before ON_RESUME is never stale. */
+class GuidedLaunchTracker { var launched: Boolean = false }
+
+@Composable
+fun rememberGuidedLaunchTracker(): GuidedLaunchTracker = remember { GuidedLaunchTracker() }
+
 /**
- * Verifies a recorded launch on the next resume. The caller owns the launch flag and
- * can clear it in [onResumeCheck]. With no recorded launch, resume leaves the phase alone.
+ * Verifies a recorded launch on the next resume. Callers set [GuidedLaunchTracker.launched]
+ * synchronously right before launching the system screen; the resume observer reads it,
+ * clears it, and runs the check. With no recorded launch, resume leaves the phase alone.
  */
 @Composable
 fun rememberGuidedPhase(
     isSatisfied: () -> Boolean,
-    launchedAway: Boolean,
+    tracker: GuidedLaunchTracker,
     onResumeCheck: () -> Unit,
     checkingTimeoutMs: Long = 2_000,
 ): MutableState<GuidedPhase> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val phase = remember(lifecycle) { mutableStateOf(GuidedPhase.PREVIEW) }
     val scope = rememberCoroutineScope()
-    val latestLaunchedAway by rememberUpdatedState(launchedAway)
+    val latestTracker by rememberUpdatedState(tracker)
     val latestCheck by rememberUpdatedState(onResumeCheck)
     val latestIsSatisfied by rememberUpdatedState(isSatisfied)
     val latestTimeout by rememberUpdatedState(checkingTimeoutMs)
@@ -91,7 +99,8 @@ fun rememberGuidedPhase(
     DisposableEffect(lifecycle) {
         var verification: Job? = null
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && latestLaunchedAway) {
+            if (event == Lifecycle.Event.ON_RESUME && latestTracker.launched) {
+                latestTracker.launched = false
                 verification?.cancel()
                 phase.value = GuidedPhase.CHECKING
                 latestCheck()
@@ -273,10 +282,10 @@ private fun CenteredPhase(content: @Composable () -> Unit) {
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SuccessCheck(reduceMotion: Boolean) {
-    val colors = MaterialTheme.colorScheme
+    val status = RewindTheme.status
     Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
         if (reduceMotion) {
-            Spacer(Modifier.fillMaxSize().background(colors.primaryContainer, CircleShape))
+            Spacer(Modifier.fillMaxSize().background(status.liveContainer, CircleShape))
         } else {
             val morph = remember { Morph(MaterialShapes.Cookie9Sided, MaterialShapes.Circle) }
             val progress = remember { Animatable(0f) }
@@ -285,7 +294,7 @@ private fun SuccessCheck(reduceMotion: Boolean) {
             Canvas(Modifier.fillMaxSize()) {
                 val outline = morph.toPath(progress.value.coerceIn(0f, 1f))
                 scale(size.width, size.height, pivot = Offset.Zero) {
-                    drawPath(outline, color = colors.primaryContainer)
+                    drawPath(outline, color = status.liveContainer)
                 }
             }
         }
@@ -293,7 +302,7 @@ private fun SuccessCheck(reduceMotion: Boolean) {
             Icons.Rounded.Check,
             contentDescription = null,
             modifier = Modifier.size(36.dp),
-            tint = colors.onPrimaryContainer,
+            tint = status.live,
         )
     }
 }

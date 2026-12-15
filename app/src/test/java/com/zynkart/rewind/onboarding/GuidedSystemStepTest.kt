@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.testing.TestLifecycleOwner
+import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedLaunchTracker
 import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedSystemStep
 import com.zynkart.rewind.ui.screens.onboarding.guided.rememberGuidedPhase
 import com.zynkart.rewind.ui.theme.RewindTheme
@@ -29,22 +30,39 @@ class GuidedSystemStepTest {
     }
 
     @Test fun returningUnchangedEndsInFailedWithTryAgain() {
-        val owner = showStep(launchedAway = true)
+        val owner = showStep(launched = true)
         composeRule.mainClock.autoAdvance = false
         resume(owner)
-        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.mainClock.advanceTimeBy(1_900)
         composeRule.onNodeWithText("Checking…").assertIsDisplayed()
-        composeRule.mainClock.advanceTimeBy(2_000)
+        composeRule.onNodeWithText("Try again").assertDoesNotExist()
+        composeRule.mainClock.advanceTimeBy(200)
         composeRule.onNodeWithText("Try again").assertIsDisplayed()
     }
 
     @Test fun returningSatisfiedShowsContinue() {
-        val owner = showStep(launchedAway = true, satisfied = true)
+        val owner = showStep(launched = true, isSatisfied = { true })
         resume(owner)
         composeRule.onNodeWithText("Continue").assertIsDisplayed()
     }
 
-    @Test fun cancelledPickerStaysInPreview() {
+    @Test fun launchMarkedJustBeforeResumeIsVerified() {
+        val tracker = GuidedLaunchTracker()
+        var satisfied = false
+        val owner = showStep(tracker = tracker, isSatisfied = { satisfied })
+        composeRule.mainClock.autoAdvance = false
+        composeRule.runOnIdle {
+            tracker.launched = true
+            owner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.onNodeWithText("Checking…").assertIsDisplayed()
+        composeRule.runOnIdle { satisfied = true }
+        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.onNodeWithText("Continue").assertIsDisplayed()
+    }
+
+    @Test fun resumeWithoutLaunchStaysPreview() {
         val owner = showStep()
         resume(owner)
         composeRule.mainClock.advanceTimeBy(2_000)
@@ -53,19 +71,32 @@ class GuidedSystemStepTest {
         composeRule.onNodeWithText("Try again").assertDoesNotExist()
     }
 
+    @Test fun satisfiedDuringPollingShowsContinue() {
+        var satisfied = false
+        val owner = showStep(launched = true, isSatisfied = { satisfied })
+        composeRule.mainClock.autoAdvance = false
+        resume(owner)
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Checking…").assertIsDisplayed()
+        composeRule.runOnIdle { satisfied = true }
+        composeRule.mainClock.advanceTimeBy(100)
+        composeRule.onNodeWithText("Continue").assertIsDisplayed()
+    }
+
     private fun resume(owner: TestLifecycleOwner) {
         composeRule.runOnIdle { owner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }
     }
 
     private fun showStep(
-        launchedAway: Boolean = false,
-        satisfied: Boolean = false,
+        launched: Boolean = false,
+        tracker: GuidedLaunchTracker = GuidedLaunchTracker().also { it.launched = launched },
+        isSatisfied: () -> Boolean = { false },
     ): TestLifecycleOwner {
         val owner = TestLifecycleOwner(Lifecycle.State.STARTED)
         composeRule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 RewindTheme {
-                    val phase = rememberGuidedPhase({ satisfied }, launchedAway, {})
+                    val phase = rememberGuidedPhase(isSatisfied, tracker, {})
                     GuidedSystemStep(
                         stepLabel = "Step 1",
                         title = "Turn on access",
