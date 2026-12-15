@@ -269,7 +269,11 @@ fun EchoVaultRoot(
                 recoveredFolderPick = RecoveredFolderPick(preset.id, picked, result = null)
                 rootScope.launch {
                     val result = viewModel.connectFolderForStep(preset, picked)
-                    recoveredFolderPick = RecoveredFolderPick(preset.id, picked, result)
+                    // The step may have been closed meanwhile; then the result is not kept for later.
+                    val waiting = recoveredFolderPick
+                    if (waiting != null && waiting.presetId == preset.id && waiting.uri == picked) {
+                        recoveredFolderPick = RecoveredFolderPick(preset.id, picked, result)
+                    }
                 }
             }
             FolderPickRoute.AddUnverified -> uri?.let(viewModel::addWatchedSafFolder)
