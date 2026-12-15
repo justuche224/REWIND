@@ -50,6 +50,28 @@ class SetupChecklistTest {
         )
     }
 
+    @Test fun enabledSubfolderClearsMediaItem() {
+        val folder = watchedFolder("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images")
+        assertEquals(emptyList<SetupItem>(), whatsAppItems(watchedFolders = listOf(folder)))
+    }
+
+    @Test fun pausedExactWithEnabledAncestorClearsMediaItem() {
+        val exact = watchedFolder("Android/media/com.whatsapp/WhatsApp/Media", isEnabled = false)
+        val ancestor = watchedFolder("Android/media/com.whatsapp")
+        assertEquals(emptyList<SetupItem>(), whatsAppItems(watchedFolders = listOf(exact, ancestor)))
+    }
+
+    @Test fun disabledSubfolderDoesNotClear() {
+        val folder = watchedFolder(
+            "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images",
+            isEnabled = false
+        )
+        assertEquals(
+            listOf(SetupItem.MediaMissing("whatsapp", "WhatsApp")),
+            whatsAppItems(watchedFolders = listOf(folder))
+        )
+    }
+
     @Test fun dismissedMediaItemHidden() {
         assertEquals(emptyList<SetupItem>(), whatsAppItems(dismissedIds = setOf("media:whatsapp")))
     }
@@ -63,6 +85,13 @@ class SetupChecklistTest {
 
         assertEquals(setOf("battery", "media:whatsapp"), preferences.getSettings().dismissedSetupItemIds)
     }
+
+    private fun watchedFolder(path: String, isEnabled: Boolean = true) = WatchedFolderEntity(
+        treeUri = "content://com.android.externalstorage.documents/tree/primary%3A" +
+            path.replace("/", "%2F").replace(" ", "%20"),
+        displayName = path.substringAfterLast('/'),
+        isEnabled = isEnabled
+    )
 
     private fun whatsAppItems(
         watchedFolders: List<WatchedFolderEntity> = emptyList(),
