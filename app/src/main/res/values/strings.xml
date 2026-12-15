@@ -14,4 +14,5 @@
     <string name="media_connected_only">Connected %1$s only</string>
     <string name="media_pick_parent_hint">To back up everything, choose the %1$s folder instead.</string>
     <string name="media_pick_parent_action">Choose the %1$s folder</string>
+    <string name="access_preview_caption">Find Rewind in the list, turn it on, then come back.</string>
 </resources>

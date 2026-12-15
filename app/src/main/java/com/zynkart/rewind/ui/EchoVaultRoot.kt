@@ -1093,23 +1093,11 @@ private fun EmptyDetailPane(totalMessages: Int) {
 }
 
 private fun openSystemNotificationListenerSettings(context: Context) {
-    val intent = SystemSetupIntents.notificationAccess(context).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    runCatching { context.startActivity(intent) }
+    SystemSetupIntents.openNotificationAccess(context)
 }
 
 private fun openSystemBatterySettings(context: Context) {
-    val batteryIntent = SystemSetupIntents.battery(context).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    val opened = runCatching { context.startActivity(batteryIntent) }.isSuccess
-    if (!opened) {
-        val fallback = SystemSetupIntents.batteryFallback(context).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        runCatching { context.startActivity(fallback) }
-    }
+    SystemSetupIntents.openBattery(context)
 }
 
 /**
