@@ -23,4 +23,12 @@ class SetupOverlayTest {
         assertNull(SetupOverlay.resolve("battery", emptyList(), SetupItem.AccessOff))
         assertNull(SetupOverlay.resolve(null, listOf(media), media))
     }
+
+    @Test fun everyItemCanBeRebuiltFromItsId() {
+        for (item in listOf(SetupItem.AccessOff, SetupItem.BatteryRestricted, media)) {
+            assertEquals(item, SetupItem.fromId(item.id))
+        }
+        assertNull(SetupItem.fromId("media:nope"))
+        assertNull(SetupItem.fromId("something"))
+    }
 }

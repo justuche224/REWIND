@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -32,32 +33,30 @@ import com.zynkart.rewind.ui.screens.onboarding.steps.KeepRunningStep
 /** Which setup item the Chats card has opened full-screen, if any. */
 @Stable
 class SetupOverlayState(openId: String? = null) {
+    /** Saved, so rotation and process death keep the overlay on its step until Continue or back. */
     var openId by mutableStateOf(openId)
         private set
-    private var shown by mutableStateOf<SetupItem?>(null)
 
     fun open(item: SetupItem) {
         openId = item.id
-        shown = item
     }
 
     /** A card folder pick came back after recreation: show its step so the outcome is seen. */
     fun openForPick(presetId: String) {
-        if (openId != null) return
         val group = FolderPickRouting.groupFor(presetId) ?: return
         open(SetupItem.MediaMissing(group.appKey, group.appName))
     }
 
     fun close() {
         openId = null
-        shown = null
     }
 
-    fun resolve(liveItems: List<SetupItem>): SetupItem? = SetupOverlay.resolve(openId, liveItems, shown)
-
-    internal fun keepShown(item: SetupItem) {
-        shown = item
-    }
+    /**
+     * The live item while it is still unfinished; once fixed, the item rebuilt from its id, so the
+     * step can show "It worked". Null only for an id that no longer names any item.
+     */
+    fun resolve(liveItems: List<SetupItem>): SetupItem? =
+        SetupOverlay.resolve(openId, liveItems, openId?.let { SetupItem.fromId(it) })
 
     companion object {
         val Saver: Saver<SetupOverlayState, String> = Saver(
@@ -121,16 +120,16 @@ fun SetupOverlayHost(
     onClosed: () -> Unit = {},
 ) {
     val item = overlay.resolve(setupItems)
-    LaunchedEffect(item) {
-        if (item != null) overlay.keepShown(item)
-    }
-    if (overlay.openId != null && item == null) {
-        // Restored after process death for an item that is no longer there.
-        LaunchedEffect(Unit) { overlay.close() }
+    val latestItems by rememberUpdatedState(setupItems)
+    LaunchedEffect(overlay.openId) {
+        // Only an id that names no item at all closes by itself; check again with current state.
+        if (overlay.openId != null && overlay.resolve(latestItems) == null) overlay.close()
     }
     if (item == null) return
     val close = {
         overlay.close()
+        // A pick result left over from this visit must not greet the next one.
+        actions.onRecoveredFolderPickHandled()
         onClosed()
     }
     BackHandler(onBack = close)
