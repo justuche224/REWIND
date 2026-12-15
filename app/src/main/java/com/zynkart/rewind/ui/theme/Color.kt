@@ -11,11 +11,11 @@ val OneUiCardHighest = Color(0xFF262630)
 val OneUiOutline = Color(0xFF282833)
 val OneUiDivider = Color(0xFF202028)
 
-// Primary Ice-Blue Accent (One UI Dark inspired)
-val OneUiBlue = Color(0xFF6BA5FF)
-val OneUiBlueBright = Color(0xFF9AC4FF)
-val OneUiBlueContainer = Color(0xFF142744)
-val OneUiOnBlue = Color(0xFF041730)
+// Tape Aqua Accent
+val OneUiBlue = Color(0xFF4FD8D0)
+val OneUiBlueBright = Color(0xFF8FEDE7)
+val OneUiBlueContainer = Color(0xFF0F3533)
+val OneUiOnBlue = Color(0xFF00302D)
 
 // Text Hierarchy
 val TextPrimary = Color(0xFFF2F4F8)
