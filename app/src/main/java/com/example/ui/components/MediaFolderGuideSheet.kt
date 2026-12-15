@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -750,7 +751,9 @@ private fun PopularAppSetupRow(
                         shape = RoundedCornerShape(50),
                         color = LiveContainer,
                         border = BorderStroke(1.dp, LiveEmerald.copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("preset_primary_action_${group.appKey}")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("preset_primary_action_${group.appKey}")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
@@ -779,7 +782,9 @@ private fun PopularAppSetupRow(
                         shape = RoundedCornerShape(50),
                         color = OneUiBlueContainer,
                         border = BorderStroke(1.dp, OneUiBlue.copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("preset_primary_action_${group.appKey}")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("preset_primary_action_${group.appKey}")
                     ) {
                         Text(
                             text = "Resume",
@@ -808,7 +813,9 @@ private fun PopularAppSetupRow(
                         shape = RoundedCornerShape(50),
                         color = OneUiBlueContainer,
                         border = BorderStroke(1.dp, OneUiBlue.copy(alpha = 0.5f)),
-                        modifier = Modifier.testTag("preset_primary_action_${group.appKey}")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("preset_primary_action_${group.appKey}")
                     ) {
                         Text(
                             text = group.primaryActionLabel,
@@ -822,9 +829,7 @@ private fun PopularAppSetupRow(
 
             IconButton(
                 onClick = onToggleExpand,
-                modifier = Modifier
-                    .size(34.dp)
-                    .testTag("preset_expand_${group.appKey}")
+                modifier = Modifier.testTag("preset_expand_${group.appKey}")
             ) {
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -983,7 +988,9 @@ private fun SubfolderPresetCard(
                         shape = RoundedCornerShape(50),
                         color = OneUiBlueContainer,
                         border = BorderStroke(1.dp, OneUiBlue.copy(alpha = 0.45f)),
-                        modifier = Modifier.testTag("preset_sub_enable_${preset.id}")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("preset_sub_enable_${preset.id}")
                     ) {
                         Text(
                             text = "Enable",

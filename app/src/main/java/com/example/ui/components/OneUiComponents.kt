@@ -34,11 +34,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -444,13 +448,32 @@ private fun loadAppIconBitmap(context: Context, packageName: String): Bitmap? {
 @Composable
 fun rememberIs24HourFormat(): Boolean {
     val context = LocalContext.current
-    return remember(context) { DateFormat.is24HourFormat(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var is24Hour by remember(context) { mutableStateOf(DateFormat.is24HourFormat(context)) }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                is24Hour = DateFormat.is24HourFormat(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    return is24Hour
 }
 
 object VaultFormatters {
+    private val formatterCache = object : ThreadLocal<MutableMap<String, SimpleDateFormat>>() {
+        override fun initialValue(): MutableMap<String, SimpleDateFormat> = HashMap()
+    }
+
     private fun formatWithPattern(pattern: String, timestampMs: Long): String {
-        val formatter = SimpleDateFormat(pattern, Locale.getDefault()).apply {
-            timeZone = TimeZone.getDefault()
+        val locale = Locale.getDefault()
+        val tz = TimeZone.getDefault()
+        val key = "$pattern|${locale.toLanguageTag()}|${tz.id}"
+        val map = formatterCache.get()!!
+        val formatter = map.getOrPut(key) {
+            SimpleDateFormat(pattern, locale).apply { timeZone = tz }
         }
         return formatter.format(Date(timestampMs))
     }

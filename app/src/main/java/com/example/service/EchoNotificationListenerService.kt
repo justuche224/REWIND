@@ -10,6 +10,7 @@ import com.example.EchoVaultApp
 import com.example.data.local.MonitoredAppEntity
 import com.example.data.repository.VaultRepository
 import com.example.worker.WorkScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -65,14 +66,16 @@ class EchoNotificationListenerService : NotificationListenerService() {
         if (monitored == null) {
             val isMessaging = pkg in VaultRepository.DEFAULT_MESSAGING_PACKAGES
             val label = resolveAppLabel(pkg)
-            monitored = MonitoredAppEntity(
+            val candidate = MonitoredAppEntity(
                 packageName = pkg,
                 appLabel = label,
                 isMessagingDefault = isMessaging,
                 isEnabled = isMessaging,
                 capturedCount = 0
             )
-            dao.insertMonitoredApps(listOf(monitored))
+            dao.insertMonitoredApps(listOf(candidate))
+            // Re-read after IGNORE insert so any concurrent sync/user toggle is honored
+            monitored = dao.getMonitoredApp(pkg) ?: candidate
         }
 
         if (!monitored.isEnabled) return
@@ -81,7 +84,8 @@ class EchoNotificationListenerService : NotificationListenerService() {
         val engine = NotificationIngestionEngine(
             context = applicationContext,
             dao = dao,
-            fileManager = app.fileManager
+            fileManager = app.fileManager,
+            database = app.database
         )
         val payload = engine.parseNotification(
             sbn = sbn,
@@ -117,8 +121,12 @@ class EchoNotificationListenerService : NotificationListenerService() {
                 val stepDelaysMs = longArrayOf(3_000L, 7_000L, 15_000L) // t = +3s, +10s, +25s
                 for (waitMs in stepDelaysMs) {
                     delay(waitMs)
-                    runCatching {
+                    try {
                         app.safSyncEngine.syncAllEnabledFolders()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Best-effort staggered capture; next pass or WorkManager will retry
                     }
                 }
             }

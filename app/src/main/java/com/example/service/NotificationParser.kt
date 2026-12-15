@@ -12,8 +12,10 @@ import android.net.Uri
 import android.os.Build
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import androidx.room.withTransaction
 import com.example.data.local.ConversationEntity
 import com.example.data.local.EchoVaultDao
+import com.example.data.local.EchoVaultDatabase
 import com.example.data.local.MediaAssetEntity
 import com.example.data.local.MessageEntity
 import com.example.data.local.MessageRevisionEntity
@@ -30,6 +32,7 @@ data class ParsedMessageItem(
     val timestamp: Long,
     val senderAvatar: Bitmap?,
     val previewImage: Bitmap?,
+    val previewUri: Uri? = null,
     val previewUriString: String?,
     val previewMimeType: String?,
     val sourceType: String
@@ -66,7 +69,8 @@ data class IngestionResult(
 class NotificationIngestionEngine(
     private val context: Context,
     private val dao: EchoVaultDao,
-    private val fileManager: VaultFileManager
+    private val fileManager: VaultFileManager,
+    private val database: EchoVaultDatabase? = null
 ) {
     companion object {
         private val ingestionMutex = Mutex()
@@ -306,17 +310,13 @@ class NotificationIngestionEngine(
                     ?.takeIf { it.isNotBlank() } ?: convTitle
                 val dataUri = msg.dataUri
                 val mime = msg.dataMimeType
-                val uriBitmap = if (dataUri != null && (mime?.startsWith("image/") == true)) {
-                    decodeUriBitmapSafely(dataUri)
-                } else {
-                    null
-                }
+                val hasImageUri = dataUri != null && (mime?.startsWith("image/") == true)
                 if (dataUri != null || hasMediaHint(text)) {
                     indicatesMedia = true
                 }
-                if (text.isBlank() && uriBitmap == null) return@mapNotNull null
-                if (uriBitmap == null && isNoiseText(text)) return@mapNotNull null
-                if (skipOtpMessages && uriBitmap == null && isOtpOrSecurityCode(text)) return@mapNotNull null
+                if (text.isBlank() && !hasImageUri) return@mapNotNull null
+                if (!hasImageUri && isNoiseText(text)) return@mapNotNull null
+                if (skipOtpMessages && !hasImageUri && isOtpOrSecurityCode(text)) return@mapNotNull null
 
                 val personAvatar = msg.person?.icon?.let { iconCompat ->
                     runCatching {
@@ -329,7 +329,8 @@ class NotificationIngestionEngine(
                     text = text.ifBlank { "[Image]" },
                     timestamp = itemTimestamp,
                     senderAvatar = personAvatar ?: largeIconBitmap,
-                    previewImage = uriBitmap,
+                    previewImage = null,
+                    previewUri = if (hasImageUri) dataUri else null,
                     previewUriString = dataUri?.toString(),
                     previewMimeType = mime,
                     sourceType = MessageEntity.SOURCE_MESSAGING_STYLE
@@ -339,7 +340,7 @@ class NotificationIngestionEngine(
             if (parsedItems.isEmpty()) return null
 
             // Attach EXTRA_PICTURE to the latest message if no URI bitmap was found
-            val finalItems = if (extraPictureBitmap != null && parsedItems.none { it.previewImage != null }) {
+            val finalItems = if (extraPictureBitmap != null && parsedItems.none { it.previewImage != null || it.previewUri != null }) {
                 parsedItems.dropLast(1) + parsedItems.last().copy(
                     previewImage = extraPictureBitmap,
                     previewMimeType = "image/webp"
@@ -403,261 +404,279 @@ class NotificationIngestionEngine(
     }
 
     suspend fun ingest(payload: ParsedNotificationPayload): IngestionResult = ingestionMutex.withLock {
+        if (payload.messages.isEmpty()) return@withLock IngestionResult()
         if (dao.isConversationIgnored(payload.conversationKey)) {
+            return@withLock IngestionResult()
+        }
+
+        val existingConversation = dao.getConversationByKey(payload.conversationKey)
+        // Do not create a permanent empty ghost chat if an unseen conversation arrives with ONLY deletion notices
+        if (existingConversation == null && payload.messages.all { isDeletionNotice(it.text) }) {
             return@withLock IngestionResult()
         }
 
         val convAvatarPath = payload.conversationAvatar?.let { fileManager.saveAvatarBitmap(it) }
 
-        val conversation = dao.getConversationByKey(payload.conversationKey)
-        val conversationId = if (conversation == null) {
-            val created = ConversationEntity(
-                conversationKey = payload.conversationKey,
-                packageName = payload.packageName,
-                appName = payload.appName,
-                title = payload.conversationTitle,
-                isGroup = payload.isGroup,
-                avatarPath = convAvatarPath,
-                lastMessageText = payload.messages.last().text,
-                lastSenderName = payload.messages.last().senderName,
-                lastTimestamp = payload.messages.last().timestamp,
-                totalCount = 0,
-                deletedCount = 0,
-                editedCount = 0,
-                hasMedia = false
-            )
-            val newId = dao.insertConversation(created)
-            if (newId == -1L) {
-                dao.getConversationByKey(payload.conversationKey)?.id ?: return@withLock IngestionResult()
-            } else {
-                newId
-            }
-        } else {
-            conversation.id
-        }
-
-        // Mutable snapshots updated in-loop so multi-message payloads stay consistent
-        val recentInConv = dao.getRecentMessagesInConversation(conversationId, limit = 25).toMutableList()
-        val recentByKey = dao.getRecentMessagesByNotificationKey(payload.notificationKey).toMutableList()
-        var anyChanged = false
-        val deletedEvents = mutableListOf<VaultAlertEvent>()
-        val editedEvents = mutableListOf<VaultAlertEvent>()
-
-        for (item in payload.messages) {
-            val senderAvatarPath = item.senderAvatar?.let { fileManager.saveAvatarBitmap(it) } ?: convAvatarPath
-
-            // 1. Handle deletion placeholder ("This message was deleted")
-            if (isDeletionNotice(item.text)) {
-                val isMessaging = item.sourceType == MessageEntity.SOURCE_MESSAGING_STYLE
-                // Avoid cascading deletions when an already-deleted placeholder is reposted in a group stack
-                if (isMessaging) {
-                    val alreadyHandled = recentInConv.any {
-                        it.isDeleted &&
-                            abs(it.timestamp - item.timestamp) <= 2_000L &&
-                            (it.senderName.equals(item.senderName, ignoreCase = true) || item.senderName.equals(payload.conversationTitle, ignoreCase = true))
-                    }
-                    if (alreadyHandled) continue
-                }
-
-                val target = if (isMessaging) {
-                    recentInConv.firstOrNull {
-                        !it.isDeleted &&
-                            it.senderName.equals(item.senderName, ignoreCase = true) &&
-                            abs(it.timestamp - item.timestamp) <= 2_000L
-                    } ?: recentInConv.firstOrNull {
-                        !it.isDeleted && abs(it.timestamp - item.timestamp) <= 2_000L
-                    } ?: recentInConv.firstOrNull {
-                        !it.isDeleted && it.senderName.equals(item.senderName, ignoreCase = true)
-                    } ?: recentByKey.firstOrNull { !it.isDeleted }
-                        ?: recentInConv.firstOrNull { !it.isDeleted }
+        runInTransactionIfAvailable {
+            val conversation = dao.getConversationByKey(payload.conversationKey)
+            val conversationId = if (conversation == null) {
+                val firstRealMessage = payload.messages.lastOrNull { !isDeletionNotice(it.text) }
+                    ?: payload.messages.last()
+                val created = ConversationEntity(
+                    conversationKey = payload.conversationKey,
+                    packageName = payload.packageName,
+                    appName = payload.appName,
+                    title = payload.conversationTitle,
+                    isGroup = payload.isGroup,
+                    avatarPath = convAvatarPath,
+                    lastMessageText = firstRealMessage.text,
+                    lastSenderName = firstRealMessage.senderName,
+                    lastTimestamp = firstRealMessage.timestamp,
+                    totalCount = 0,
+                    deletedCount = 0,
+                    editedCount = 0,
+                    hasMedia = false
+                )
+                val newId = dao.insertConversation(created)
+                if (newId == -1L) {
+                    dao.getConversationByKey(payload.conversationKey)?.id ?: return@runInTransactionIfAvailable IngestionResult()
                 } else {
-                    recentInConv.firstOrNull {
-                        !it.isDeleted && it.senderName.equals(item.senderName, ignoreCase = true)
-                    } ?: recentByKey.firstOrNull { !it.isDeleted }
-                        ?: recentInConv.firstOrNull { !it.isDeleted }
+                    newId
+                }
+            } else {
+                conversation.id
+            }
+
+            // Mutable snapshots updated in-loop so multi-message payloads stay consistent
+            val recentInConv = dao.getRecentMessagesInConversation(conversationId, limit = 25).toMutableList()
+            val recentByKey = dao.getRecentMessagesByNotificationKey(payload.notificationKey).toMutableList()
+            var anyChanged = false
+            val deletedEvents = mutableListOf<VaultAlertEvent>()
+            val editedEvents = mutableListOf<VaultAlertEvent>()
+
+            for (item in payload.messages) {
+                // 1. Handle deletion placeholder ("This message was deleted")
+                if (isDeletionNotice(item.text)) {
+                    val isMessaging = item.sourceType == MessageEntity.SOURCE_MESSAGING_STYLE
+                    // Avoid cascading deletions when an already-deleted placeholder is reposted in a group stack
+                    if (isMessaging) {
+                        val alreadyHandled = recentInConv.any {
+                            it.isDeleted &&
+                                abs(it.timestamp - item.timestamp) <= 2_000L &&
+                                (it.senderName.equals(item.senderName, ignoreCase = true) || item.senderName.equals(payload.conversationTitle, ignoreCase = true))
+                        }
+                        if (alreadyHandled) continue
+                    }
+
+                    val target = if (isMessaging) {
+                        recentInConv.firstOrNull {
+                            !it.isDeleted &&
+                                it.senderName.equals(item.senderName, ignoreCase = true) &&
+                                abs(it.timestamp - item.timestamp) <= 2_000L
+                        } ?: recentInConv.firstOrNull {
+                            !it.isDeleted && abs(it.timestamp - item.timestamp) <= 2_000L
+                        } ?: recentInConv.firstOrNull {
+                            !it.isDeleted && it.senderName.equals(item.senderName, ignoreCase = true)
+                        } ?: recentByKey.firstOrNull { !it.isDeleted }
+                            ?: recentInConv.firstOrNull { !it.isDeleted }
+                    } else {
+                        recentInConv.firstOrNull {
+                            !it.isDeleted && it.senderName.equals(item.senderName, ignoreCase = true)
+                        } ?: recentByKey.firstOrNull { !it.isDeleted }
+                            ?: recentInConv.firstOrNull { !it.isDeleted }
+                    }
+
+                    if (target != null) {
+                        val deletedCopy = target.copy(
+                            isDeleted = true,
+                            deletedAt = System.currentTimeMillis()
+                        )
+                        dao.updateMessage(deletedCopy)
+                        replaceInList(recentInConv, deletedCopy)
+                        replaceInList(recentByKey, deletedCopy)
+                        deletedEvents += VaultAlertEvent(
+                            conversationId = conversationId,
+                            appName = payload.appName,
+                            conversationTitle = payload.conversationTitle,
+                            senderName = target.senderName,
+                            previewText = target.currentText,
+                            isDeleted = true
+                        )
+                        anyChanged = true
+                    }
+                    continue
                 }
 
-                if (target != null) {
-                    val deletedCopy = target.copy(
-                        isDeleted = true,
-                        deletedAt = System.currentTimeMillis()
+                val isMessaging = item.sourceType == MessageEntity.SOURCE_MESSAGING_STYLE
+                val fingerprint = buildFingerprint(
+                    packageName = payload.packageName,
+                    conversationKey = payload.conversationKey,
+                    senderName = item.senderName,
+                    text = item.text,
+                    timestamp = item.timestamp,
+                    isMessagingStyle = isMessaging
+                )
+
+                // 2. Exact deduplication by fingerprint
+                val existingByFp = dao.getMessageByFingerprint(fingerprint)
+                if (existingByFp != null) {
+                    // Enrich preview image lazily only if the existing message lacks one
+                    if (existingByFp.previewImagePath == null && (item.previewImage != null || item.previewUri != null)) {
+                        val previewBitmap = item.previewImage ?: item.previewUri?.let { decodeUriBitmapSafely(it) }
+                        val savedPreview = previewBitmap?.let { fileManager.savePreviewBitmap(it) }
+                        if (savedPreview != null) {
+                            val enriched = existingByFp.copy(previewImagePath = savedPreview.first)
+                            dao.updateMessage(enriched)
+                            replaceInList(recentInConv, enriched)
+                            replaceInList(recentByKey, enriched)
+                            insertPreviewMediaAsset(
+                                path = savedPreview.first,
+                                sizeBytes = savedPreview.second,
+                                originKey = item.previewUriString ?: "preview::$fingerprint",
+                                conversationId = conversationId,
+                                appName = payload.appName,
+                                capturedAt = item.timestamp
+                            )
+                            anyChanged = true
+                        }
+                    }
+                    continue
+                }
+
+                // 3. Deduplicate reposted messages (including previously edited messages whose currentText matches)
+                val recentDuplicate = recentInConv.firstOrNull {
+                    val sameSender = it.senderName.equals(item.senderName, ignoreCase = true)
+                    val sameText = it.currentText.trim().equals(item.text.trim(), ignoreCase = true)
+                    val withinWindow = if (isMessaging) {
+                        abs(it.timestamp - item.timestamp) <= 2_000L ||
+                            (it.isEdited && abs((it.editedAt ?: it.timestamp) - item.timestamp) <= 120_000L)
+                    } else {
+                        abs(it.timestamp - item.timestamp) <= 120_000L
+                    }
+                    sameSender && sameText && withinWindow
+                }
+                if (recentDuplicate != null) {
+                    continue
+                }
+
+                // 4. Edit detection:
+                // Case A: MessagingStyle — exact timestamp match (reliable edit signal), OR <= 1s with text similarity/edit marker
+                val editedTarget = if (isMessaging) {
+                    recentInConv.firstOrNull {
+                        it.senderName.equals(item.senderName, ignoreCase = true) &&
+                            !it.currentText.trim().equals(item.text.trim(), ignoreCase = false) &&
+                            (
+                                it.timestamp == item.timestamp ||
+                                    (abs(it.timestamp - item.timestamp) <= 1_000L && isLikelyTextEdit(it.currentText, item.text))
+                                )
+                    }
+                } else {
+                    // Case B: Standard notification — only treat as edit when same notificationKey/sender AND
+                    // exact timestamp OR explicit edit marker / strong lexical similarity (never overwrite normal follow-ups)
+                    recentByKey.firstOrNull {
+                        it.conversationId == conversationId &&
+                            it.sourceType == MessageEntity.SOURCE_STANDARD &&
+                            it.senderName.equals(item.senderName, ignoreCase = true) &&
+                            !it.currentText.trim().equals(item.text.trim(), ignoreCase = false) &&
+                            abs(item.timestamp - it.timestamp) <= 900_000L &&
+                            (
+                                it.timestamp == item.timestamp ||
+                                    isLikelyTextEdit(it.currentText, item.text)
+                                )
+                    }
+                }
+
+                if (editedTarget != null) {
+                    val now = System.currentTimeMillis()
+                    dao.insertRevision(
+                        MessageRevisionEntity(
+                            messageId = editedTarget.id,
+                            previousText = editedTarget.currentText,
+                            newText = item.text,
+                            changedAt = now
+                        )
                     )
-                    dao.updateMessage(deletedCopy)
-                    replaceInList(recentInConv, deletedCopy)
-                    replaceInList(recentByKey, deletedCopy)
-                    deletedEvents += VaultAlertEvent(
+                    val updatedMessage = editedTarget.copy(
+                        currentText = item.text,
+                        isEdited = true,
+                        editedAt = now
+                    )
+                    dao.updateMessage(updatedMessage)
+                    replaceInList(recentInConv, updatedMessage)
+                    replaceInList(recentByKey, updatedMessage)
+                    editedEvents += VaultAlertEvent(
                         conversationId = conversationId,
                         appName = payload.appName,
                         conversationTitle = payload.conversationTitle,
-                        senderName = target.senderName,
-                        previewText = target.currentText,
-                        isDeleted = true
+                        senderName = updatedMessage.senderName,
+                        previewText = item.text,
+                        isDeleted = false
                     )
                     anyChanged = true
+                    continue
                 }
-                continue
-            }
 
-            val isMessaging = item.sourceType == MessageEntity.SOURCE_MESSAGING_STYLE
-            val fingerprint = buildFingerprint(
-                packageName = payload.packageName,
-                conversationKey = payload.conversationKey,
-                senderName = item.senderName,
-                text = item.text,
-                timestamp = item.timestamp,
-                isMessagingStyle = isMessaging
-            )
+                // 5. Save optional sender avatar and preview image lazily only for genuinely new messages
+                val senderAvatarPath = item.senderAvatar?.let { fileManager.saveAvatarBitmap(it) } ?: convAvatarPath
+                val previewBitmap = item.previewImage ?: item.previewUri?.let { decodeUriBitmapSafely(it) }
+                val savedPreview = previewBitmap?.let { fileManager.savePreviewBitmap(it) }
 
-            // 2. Exact deduplication by fingerprint
-            val existingByFp = dao.getMessageByFingerprint(fingerprint)
-            if (existingByFp != null) {
-                // Enrich preview image if it arrived in a subsequent notification update
-                if (existingByFp.previewImagePath == null && item.previewImage != null) {
-                    val savedPreview = fileManager.savePreviewBitmap(item.previewImage)
+                val newMessage = MessageEntity(
+                    conversationId = conversationId,
+                    fingerprint = fingerprint,
+                    notificationKey = payload.notificationKey,
+                    senderName = item.senderName,
+                    senderAvatarPath = senderAvatarPath,
+                    currentText = item.text,
+                    originalText = item.text,
+                    isEdited = false,
+                    editedAt = null,
+                    isDeleted = false,
+                    deletedAt = null,
+                    previewImagePath = savedPreview?.first,
+                    timestamp = item.timestamp,
+                    sourceType = item.sourceType
+                )
+                val insertedId = dao.insertMessage(newMessage)
+                if (insertedId != -1L) {
+                    val persisted = newMessage.copy(id = insertedId)
+                    recentInConv.add(0, persisted)
+                    recentByKey.add(0, persisted)
+                    anyChanged = true
+                    dao.incrementAppCapturedCount(payload.packageName)
                     if (savedPreview != null) {
-                        val enriched = existingByFp.copy(previewImagePath = savedPreview.first)
-                        dao.updateMessage(enriched)
-                        replaceInList(recentInConv, enriched)
-                        replaceInList(recentByKey, enriched)
                         insertPreviewMediaAsset(
                             path = savedPreview.first,
                             sizeBytes = savedPreview.second,
-                            originKey = "preview::$fingerprint",
+                            originKey = item.previewUriString ?: "preview::$fingerprint",
                             conversationId = conversationId,
                             appName = payload.appName,
                             capturedAt = item.timestamp
                         )
-                        anyChanged = true
                     }
                 }
-                continue
             }
 
-            // 3. Deduplicate reposted messages (including previously edited messages whose currentText matches)
-            val recentDuplicate = recentInConv.firstOrNull {
-                val sameSender = it.senderName.equals(item.senderName, ignoreCase = true)
-                val sameText = it.currentText.trim().equals(item.text.trim(), ignoreCase = true)
-                val withinWindow = if (isMessaging) {
-                    abs(it.timestamp - item.timestamp) <= 2_000L || abs(it.timestamp - item.timestamp) <= 120_000L
-                } else {
-                    abs(it.timestamp - item.timestamp) <= 120_000L
-                }
-                sameSender && sameText && withinWindow
-            }
-            if (recentDuplicate != null) {
-                continue
-            }
-
-            // 4. Edit detection:
-            // Case A: MessagingStyle — exact timestamp match (reliable edit signal), OR <= 1s with text similarity/edit marker
-            val editedTarget = if (isMessaging) {
-                recentInConv.firstOrNull {
-                    it.senderName.equals(item.senderName, ignoreCase = true) &&
-                        !it.currentText.trim().equals(item.text.trim(), ignoreCase = false) &&
-                        (
-                            it.timestamp == item.timestamp ||
-                                (abs(it.timestamp - item.timestamp) <= 1_000L && isLikelyTextEdit(it.currentText, item.text))
-                            )
-                }
-            } else {
-                // Case B: Standard notification — only treat as edit when same notificationKey/sender AND
-                // exact timestamp OR explicit edit marker / strong lexical similarity (never overwrite normal follow-ups)
-                recentByKey.firstOrNull {
-                    it.conversationId == conversationId &&
-                        it.sourceType == MessageEntity.SOURCE_STANDARD &&
-                        it.senderName.equals(item.senderName, ignoreCase = true) &&
-                        !it.currentText.trim().equals(item.text.trim(), ignoreCase = false) &&
-                        abs(item.timestamp - it.timestamp) <= 900_000L &&
-                        (
-                            it.timestamp == item.timestamp ||
-                                isLikelyTextEdit(it.currentText, item.text)
-                            )
-                }
-            }
-
-            if (editedTarget != null) {
-                val now = System.currentTimeMillis()
-                dao.insertRevision(
-                    MessageRevisionEntity(
-                        messageId = editedTarget.id,
-                        previousText = editedTarget.currentText,
-                        newText = item.text,
-                        changedAt = now
-                    )
-                )
-                val updatedMessage = editedTarget.copy(
-                    currentText = item.text,
-                    isEdited = true,
-                    editedAt = now
-                )
-                dao.updateMessage(updatedMessage)
-                replaceInList(recentInConv, updatedMessage)
-                replaceInList(recentByKey, updatedMessage)
-                editedEvents += VaultAlertEvent(
+            if (anyChanged) {
+                refreshConversationSummary(
                     conversationId = conversationId,
-                    appName = payload.appName,
-                    conversationTitle = payload.conversationTitle,
-                    senderName = updatedMessage.senderName,
-                    previewText = item.text,
-                    isDeleted = false
+                    fallbackTitle = payload.conversationTitle,
+                    isGroup = payload.isGroup,
+                    avatarPath = convAvatarPath
                 )
-                anyChanged = true
-                continue
             }
-
-            // 5. Save optional preview image bitmap
-            val savedPreview = item.previewImage?.let { fileManager.savePreviewBitmap(it) }
-
-            val newMessage = MessageEntity(
+            IngestionResult(
+                anyChanged = anyChanged,
                 conversationId = conversationId,
-                fingerprint = fingerprint,
-                notificationKey = payload.notificationKey,
-                senderName = item.senderName,
-                senderAvatarPath = senderAvatarPath,
-                currentText = item.text,
-                originalText = item.text,
-                isEdited = false,
-                editedAt = null,
-                isDeleted = false,
-                deletedAt = null,
-                previewImagePath = savedPreview?.first,
-                timestamp = item.timestamp,
-                sourceType = item.sourceType
-            )
-            val insertedId = dao.insertMessage(newMessage)
-            if (insertedId != -1L) {
-                val persisted = newMessage.copy(id = insertedId)
-                recentInConv.add(0, persisted)
-                recentByKey.add(0, persisted)
-                anyChanged = true
-                dao.incrementAppCapturedCount(payload.packageName)
-                if (savedPreview != null) {
-                    insertPreviewMediaAsset(
-                        path = savedPreview.first,
-                        sizeBytes = savedPreview.second,
-                        originKey = item.previewUriString ?: "preview::$fingerprint",
-                        conversationId = conversationId,
-                        appName = payload.appName,
-                        capturedAt = item.timestamp
-                    )
-                }
-            }
-        }
-
-        if (anyChanged) {
-            refreshConversationSummary(
-                conversationId = conversationId,
-                fallbackTitle = payload.conversationTitle,
-                isGroup = payload.isGroup,
-                avatarPath = convAvatarPath
+                deletedEvents = deletedEvents,
+                editedEvents = editedEvents
             )
         }
-        return@withLock IngestionResult(
-            anyChanged = anyChanged,
-            conversationId = conversationId,
-            deletedEvents = deletedEvents,
-            editedEvents = editedEvents
-        )
+    }
+
+    private suspend fun <T> runInTransactionIfAvailable(block: suspend () -> T): T {
+        val db = database
+        return if (db != null) db.withTransaction { block() } else block()
     }
 
     private fun replaceInList(list: MutableList<MessageEntity>, updated: MessageEntity) {

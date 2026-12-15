@@ -267,8 +267,10 @@ fun ChatsScreen(
             }
         }
 
-        // Progressive disclosure: focused first-run onboarding when archive has no messages yet
-        if (!hasAnyArchiveData) {
+        // Progressive disclosure: wait for initial Room snapshot to avoid flashing onboarding
+        if (uiState.isLoading) {
+            // Keep clean AMOLED canvas while initial archive query resolves
+        } else if (!hasAnyArchiveData) {
             item(key = "first_run_hero") {
                 FirstRunHeroCard(
                     hasNotificationAccess = hasNotificationAccess,
@@ -758,7 +760,7 @@ private fun FirstRunHeroCard(
             .fillMaxWidth()
             .padding(bottom = 8.dp),
         shape = RoundedCornerShape(26.dp),
-        color = if (!hasNotificationAccess) OneUiCard else OneUiCard,
+        color = OneUiCard,
         border = BorderStroke(
             width = 1.dp,
             color = if (!hasNotificationAccess) OneUiBlue.copy(alpha = 0.45f) else LiveEmerald.copy(alpha = 0.35f)
@@ -841,7 +843,7 @@ private fun FirstRunHeroCard(
                     shape = RoundedCornerShape(50),
                     border = BorderStroke(1.dp, OneUiOutline),
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(48.dp)
                         .testTag("ready_choose_apps_button")
                 ) {
                     Text(
@@ -1017,7 +1019,11 @@ private fun ConversationRow(
 
             Spacer(Modifier.height(3.dp))
 
-            val snippetPrefix = if (conversation.isGroup && !conversation.lastSenderName.isNullOrBlank()) {
+            val snippetPrefix = if (
+                conversation.isGroup &&
+                !conversation.lastSenderName.isNullOrBlank() &&
+                !conversation.lastSenderName.equals(conversation.title, ignoreCase = true)
+            ) {
                 "${conversation.lastSenderName}: "
             } else {
                 ""
@@ -1030,23 +1036,21 @@ private fun ConversationRow(
                 overflow = TextOverflow.Ellipsis
             )
 
-            if (conversation.deletedCount > 0 || conversation.editedCount > 0 || conversation.totalCount > 1) {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = conversation.appName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = TextTertiary
-                    )
-                    if (conversation.deletedCount > 0) {
-                        DeletedPill(count = conversation.deletedCount)
-                    }
-                    if (conversation.editedCount > 0) {
-                        EditedPill(count = conversation.editedCount)
-                    }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = conversation.appName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextTertiary
+                )
+                if (conversation.deletedCount > 0) {
+                    DeletedPill(count = conversation.deletedCount)
+                }
+                if (conversation.editedCount > 0) {
+                    EditedPill(count = conversation.editedCount)
                 }
             }
         }

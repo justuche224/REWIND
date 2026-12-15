@@ -60,22 +60,66 @@ class VaultFileManager(private val context: Context) {
     suspend fun copyStreamToMediaVault(
         inputStream: InputStream,
         suggestedName: String,
-        uniqueSeed: String
+        uniqueSeed: String,
+        maxBytes: Long = Long.MAX_VALUE
     ): Pair<String, Long>? = withContext(Dispatchers.IO) {
-        runCatching {
-            val safeExt = suggestedName.substringAfterLast('.', "").lowercase()
-                .filter { it.isLetterOrDigit() }
-                .take(8)
-                .ifBlank { "bin" }
-            val hash = sha256Short("$uniqueSeed|$suggestedName")
-            val destFile = File(mediaVaultDir, "saf_${hash}.$safeExt")
-            if (!destFile.exists() || destFile.length() == 0L) {
-                FileOutputStream(destFile).use { output ->
-                    inputStream.copyTo(output, bufferSize = 16 * 1024)
+        val safeExt = suggestedName.substringAfterLast('.', "").lowercase()
+            .filter { it.isLetterOrDigit() }
+            .take(8)
+            .ifBlank { "bin" }
+        val hash = sha256Short("$uniqueSeed|$suggestedName")
+        val destFile = File(mediaVaultDir, "saf_${hash}.$safeExt")
+        if (destFile.exists() && destFile.length() > 0L) {
+            return@withContext if (destFile.length() <= maxBytes) {
+                destFile.absolutePath to destFile.length()
+            } else {
+                null
+            }
+        }
+
+        val tempFile = runCatching {
+            File.createTempFile("saf_${hash}_", ".tmp", mediaVaultDir)
+        }.getOrNull() ?: return@withContext null
+
+        try {
+            var totalWritten = 0L
+            val buffer = ByteArray(16 * 1024)
+            FileOutputStream(tempFile).use { output ->
+                while (true) {
+                    val read = inputStream.read(buffer)
+                    if (read <= 0) break
+                    totalWritten += read
+                    if (totalWritten > maxBytes) {
+                        return@withContext null
+                    }
+                    output.write(buffer, 0, read)
+                }
+                output.flush()
+            }
+            if (totalWritten <= 0L) return@withContext null
+
+            if (destFile.exists() && destFile.length() > 0L) {
+                return@withContext destFile.absolutePath to destFile.length()
+            }
+            if (tempFile.renameTo(destFile)) {
+                destFile.absolutePath to destFile.length()
+            } else {
+                // Fallback if rename fails due to race: verify if another thread finished destFile
+                if (destFile.exists() && destFile.length() > 0L) {
+                    destFile.absolutePath to destFile.length()
+                } else {
+                    null
                 }
             }
-            destFile.absolutePath to destFile.length()
-        }.getOrNull()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        } finally {
+            if (tempFile.exists()) {
+                runCatching { tempFile.delete() }
+            }
+        }
     }
 
     private fun saveCompressedBitmap(
@@ -94,17 +138,34 @@ class VaultFileManager(private val context: Context) {
                 @Suppress("DEPRECATION")
                 Bitmap.CompressFormat.WEBP
             }
-            scaled.compress(format, quality, baos)
+            val compressedOk = scaled.compress(format, quality, baos)
             val bytes = baos.toByteArray()
             if (scaled !== bitmap) {
                 scaled.recycle()
             }
+            if (!compressedOk || bytes.isEmpty()) return@runCatching null
+
             val hash = sha256Short(bytes)
             val file = File(targetDir, "${prefix}_$hash.webp")
-            if (!file.exists()) {
-                FileOutputStream(file).use { it.write(bytes) }
+            if (file.exists() && file.length() > 0L) {
+                return@runCatching file.absolutePath
             }
-            file.absolutePath
+            val tempFile = File.createTempFile("${prefix}_${hash}_", ".tmp", targetDir)
+            try {
+                FileOutputStream(tempFile).use {
+                    it.write(bytes)
+                    it.flush()
+                }
+                if (tempFile.renameTo(file) || (file.exists() && file.length() > 0L)) {
+                    file.absolutePath
+                } else {
+                    null
+                }
+            } finally {
+                if (tempFile.exists()) {
+                    runCatching { tempFile.delete() }
+                }
+            }
         }.getOrNull()
     }
 
@@ -127,9 +188,20 @@ class VaultFileManager(private val context: Context) {
     }
 
     suspend fun pruneUnreferencedAvatars(referencedPaths: Set<String>) = withContext(Dispatchers.IO) {
+        val staleCutoff = System.currentTimeMillis() - 60_000L
         avatarsDir.listFiles()?.forEach { file ->
-            if (file.absolutePath !in referencedPaths) {
-                file.delete()
+            if (file.name.endsWith(".tmp")) {
+                if (file.lastModified() < staleCutoff) runCatching { file.delete() }
+            } else if (file.absolutePath !in referencedPaths) {
+                runCatching { file.delete() }
+            }
+        }
+        // Also sweep abandoned .tmp files in previews and media_vault
+        listOf(previewsDir, mediaVaultDir).forEach { dir ->
+            dir.listFiles()?.forEach { file ->
+                if (file.name.endsWith(".tmp") && file.lastModified() < staleCutoff) {
+                    runCatching { file.delete() }
+                }
             }
         }
     }
@@ -172,7 +244,9 @@ class VaultFileManager(private val context: Context) {
 
     private fun folderSize(dir: File): Long {
         if (!dir.exists()) return 0L
-        return dir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
+        return dir.listFiles()?.sumOf {
+            if (it.isFile && !it.name.endsWith(".tmp")) it.length() else 0L
+        } ?: 0L
     }
 
     private fun sha256Short(input: String): String = sha256Short(input.toByteArray())

@@ -16,6 +16,8 @@ import com.example.R
 
 object VaultAlertNotifier {
 
+    const val EXTRA_CONVERSATION_ID = "extra_conversation_id"
+
     private const val CHANNEL_ID = "rewind_quiet_alerts"
     private const val CHANNEL_NAME = "Quiet Deletion & Edit Alerts"
 
@@ -32,7 +34,10 @@ object VaultAlertNotifier {
         ensureChannel(context)
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_CONVERSATION_ID, event.conversationId)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,

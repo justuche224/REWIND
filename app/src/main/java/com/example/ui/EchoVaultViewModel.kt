@@ -24,6 +24,7 @@ import com.example.ui.components.SafFolderPathHelper
 import com.example.worker.SafSyncLogic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -35,6 +36,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -51,6 +53,7 @@ enum class MediaTab(val label: String) {
 }
 
 data class ChatsUiState(
+    val isLoading: Boolean = true,
     val conversations: List<ConversationEntity> = emptyList(),
     val availableApps: List<Pair<String, String>> = emptyList(),
     val searchQuery: String = "",
@@ -77,9 +80,17 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private val _isBatteryUnrestricted = MutableStateFlow(checkBatteryUnrestricted(application))
     val isBatteryUnrestricted: StateFlow<Boolean> = _isBatteryUnrestricted.asStateFlow()
 
-    // Snackbar feedback
-    private val _snackbarMessage = MutableStateFlow<String?>(null)
-    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+    // Snackbar feedback (buffered channel ensures identical/rapid messages are never dropped)
+    private val _snackbarChannel = Channel<String>(Channel.BUFFERED)
+    val snackbarEvents: Flow<String> = _snackbarChannel.receiveAsFlow()
+
+    // Exclusive heavy operation guard (backup export/import, wipe, cleanup, export)
+    private val _busyOperationLabel = MutableStateFlow<String?>(null)
+    val busyOperationLabel: StateFlow<String?> = _busyOperationLabel.asStateFlow()
+
+    // Notification deep-link target thread
+    private val _pendingNavigationConversationId = MutableStateFlow<Long?>(null)
+    val pendingNavigationConversationId: StateFlow<Long?> = _pendingNavigationConversationId.asStateFlow()
 
     // Chat filters
     private val _chatSearchQuery = MutableStateFlow("")
@@ -143,6 +154,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         }
 
         ChatsUiState(
+            isLoading = false,
             conversations = filtered,
             availableApps = distinctApps,
             searchQuery = query,
@@ -153,6 +165,11 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
             totalEdited = totalEd
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ChatsUiState())
+
+    // Unfiltered conversation IDs so tablet split-view does not close an open thread while filtering/searching
+    val allConversationIds: StateFlow<Set<Long>> = repository.conversations
+        .map { list -> list.mapTo(HashSet(list.size)) { it.id } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     // Media Vault state
     private val _mediaTab = MutableStateFlow(MediaTab.PREVIEWS)
@@ -170,6 +187,10 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     val monitoredApps: StateFlow<List<MonitoredAppEntity>> = repository.monitoredApps
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val isMonitoredAppsLoading: StateFlow<Boolean> = repository.monitoredApps
+        .map { false }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     // Watched SAF folders, Ignored chats & Vault settings
     val watchedFolders: StateFlow<List<WatchedFolderEntity>> = repository.watchedFolders
@@ -196,8 +217,9 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private val _lockErrorMessage = MutableStateFlow<String?>(null)
     val lockErrorMessage: StateFlow<String?> = _lockErrorMessage.asStateFlow()
 
-    var hasUnlockedThisSession: Boolean = false
-        private set
+    private val _hasUnlockedThisSession = MutableStateFlow(false)
+    val hasUnlockedThisSession: StateFlow<Boolean> = _hasUnlockedThisSession.asStateFlow()
+
     private var lastBackgroundedAt: Long = 0L
     private var suppressNextAutoLock: Boolean = false
 
@@ -232,12 +254,28 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun consumeSnackbar() {
-        _snackbarMessage.value = null
+    fun showMessage(msg: String) {
+        _snackbarChannel.trySend(msg)
     }
 
-    fun showMessage(msg: String) {
-        _snackbarMessage.value = msg
+    fun setPendingNavigationConversationId(conversationId: Long) {
+        _pendingNavigationConversationId.value = conversationId
+    }
+
+    fun consumePendingNavigationConversationId() {
+        _pendingNavigationConversationId.value = null
+    }
+
+    private fun runExclusiveOperation(label: String, block: suspend () -> Unit) {
+        if (_busyOperationLabel.value != null) return
+        viewModelScope.launch {
+            _busyOperationLabel.value = label
+            try {
+                block()
+            } finally {
+                _busyOperationLabel.value = null
+            }
+        }
     }
 
     // ---- Biometric Session Lifecycle ----
@@ -251,7 +289,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onVaultUnlocked() {
-        hasUnlockedThisSession = true
+        _hasUnlockedThisSession.value = true
         _isVaultLocked.value = false
         _lockErrorMessage.value = null
         lastBackgroundedAt = 0L
@@ -278,7 +316,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
             return false
         }
 
-        if (!hasUnlockedThisSession) {
+        if (!_hasUnlockedThisSession.value) {
             _isVaultLocked.value = true
             return true
         }
@@ -335,11 +373,9 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         if (ids.isEmpty()) return
         viewModelScope.launch {
             repository.setConversationsPinned(ids.toList(), pinned)
-            _snackbarMessage.value = if (pinned) {
-                "Pinned ${ids.size} chat(s)"
-            } else {
-                "Unpinned ${ids.size} chat(s)"
-            }
+            showMessage(
+                if (pinned) "Pinned ${ids.size} chat(s)" else "Unpinned ${ids.size} chat(s)"
+            )
         }
     }
 
@@ -347,7 +383,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.deleteConversation(conversationId)
             refreshStorageStats()
-            _snackbarMessage.value = "Conversation removed from vault"
+            showMessage("Conversation removed from vault")
         }
     }
 
@@ -356,14 +392,14 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.deleteConversations(ids.toList())
             refreshStorageStats()
-            _snackbarMessage.value = "Deleted ${ids.size} chat(s) from vault"
+            showMessage("Deleted ${ids.size} chat(s) from vault")
         }
     }
 
     fun ignoreConversation(conversation: ConversationEntity) {
         viewModelScope.launch {
             repository.ignoreConversation(conversation)
-            _snackbarMessage.value = "Muted \"${conversation.title}\" — new messages won't be archived"
+            showMessage("Muted \"${conversation.title}\" — new messages won't be archived")
         }
     }
 
@@ -371,26 +407,26 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         if (conversations.isEmpty()) return
         viewModelScope.launch {
             repository.ignoreConversations(conversations)
-            _snackbarMessage.value = "Muted ${conversations.size} chat(s) from future archiving"
+            showMessage("Muted ${conversations.size} chat(s) from future archiving")
         }
     }
 
     fun unignoreConversation(conversationKey: String, title: String) {
         viewModelScope.launch {
             repository.unignoreConversation(conversationKey)
-            _snackbarMessage.value = "Resumed archiving for \"$title\""
+            showMessage("Resumed archiving for \"$title\"")
         }
     }
 
     fun exportThread(conversationId: Long, uri: Uri, asJson: Boolean) {
-        viewModelScope.launch {
+        runExclusiveOperation("Exporting conversation…") {
             runCatching {
                 repository.exportThread(conversationId, uri, asJson)
             }.onSuccess { count ->
                 val fmt = if (asJson) "JSON" else "TXT"
-                _snackbarMessage.value = "Exported $count message(s) as $fmt"
+                showMessage("Exported $count message(s) as $fmt")
             }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Could not export thread"
+                showMessage(err.message ?: "Could not export thread")
             }
         }
     }
@@ -424,7 +460,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
                 else ->
                     "Connected \"$displayName\" — saved files will appear in Media"
             }
-            _snackbarMessage.value = addedMessage
+            showMessage(addedMessage)
             scanSafFoldersNow(preserveExistingMessage = isWeeklyLeaf || isSmartWhatsApp)
         }
     }
@@ -444,7 +480,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             repository.removeWatchedFolder(treeUri)
-            _snackbarMessage.value = "Disconnected folder"
+            showMessage("Disconnected folder")
         }
     }
 
@@ -452,20 +488,25 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         if (_isScanningSaf.value) return
         viewModelScope.launch {
             _isScanningSaf.value = true
-            val result = safSyncEngine.syncAllEnabledFolders()
-            _isScanningSaf.value = false
-            refreshStorageStats()
-            if (!preserveExistingMessage) {
-                val skippedSuffix = if (result.skippedByRules > 0) {
-                    " • ${result.skippedByRules} skipped by limits"
-                } else {
-                    ""
+            try {
+                val result = safSyncEngine.syncAllEnabledFolders()
+                refreshStorageStats()
+                if (!preserveExistingMessage) {
+                    val skippedSuffix = if (result.skippedByRules > 0) {
+                        " • ${result.skippedByRules} skipped by limits"
+                    } else {
+                        ""
+                    }
+                    showMessage(
+                        when {
+                            result.foldersScanned == 0 -> "Connect a media folder first to back up files"
+                            result.filesBackedUp == 0 -> "Checked ${result.foldersScanned} folder(s) — up to date$skippedSuffix"
+                            else -> "Saved ${result.filesBackedUp} new file(s) to Media$skippedSuffix"
+                        }
+                    )
                 }
-                _snackbarMessage.value = when {
-                    result.foldersScanned == 0 -> "Connect a media folder first to back up files"
-                    result.filesBackedUp == 0 -> "Checked ${result.foldersScanned} folder(s) — up to date$skippedSuffix"
-                    else -> "Saved ${result.filesBackedUp} new file(s) to Media$skippedSuffix"
-                }
+            } finally {
+                _isScanningSaf.value = false
             }
         }
     }
@@ -474,7 +515,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.deleteMediaAsset(assetId)
             refreshStorageStats()
-            _snackbarMessage.value = "Media deleted from vault"
+            showMessage("Media deleted from vault")
         }
     }
 
@@ -483,7 +524,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.deleteMediaAssets(assetIds.toList())
             refreshStorageStats()
-            _snackbarMessage.value = "Deleted ${assetIds.size} media file(s)"
+            showMessage("Deleted ${assetIds.size} media file(s)")
         }
     }
 
@@ -504,7 +545,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun refreshInstalledApps() {
         viewModelScope.launch {
             repository.syncInstalledApps()
-            _snackbarMessage.value = "App list refreshed"
+            showMessage("App list refreshed")
         }
     }
 
@@ -555,7 +596,7 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun updateSafScanRules(rules: SafScanRules) {
         viewModelScope.launch {
-            repository.preferences.updateSafScanRules(rules)
+            repository.updateSafScanRules(rules)
         }
     }
 
@@ -572,56 +613,55 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun runCleanupNow() {
-        viewModelScope.launch {
+        runExclusiveOperation("Cleaning expired items…") {
             val removed = repository.runCleanupNow()
             refreshStorageStats()
-            _snackbarMessage.value = if (removed > 0) {
-                "Cleaned up $removed expired item(s)"
-            } else {
-                "No expired items to remove"
-            }
+            showMessage(
+                if (removed > 0) "Cleaned up $removed expired item(s)" else "No expired items to remove"
+            )
         }
     }
 
     fun clearMediaSource(source: String, label: String) {
-        viewModelScope.launch {
+        runExclusiveOperation("Clearing $label…") {
             val removed = repository.clearMediaCache(source)
             refreshStorageStats()
-            _snackbarMessage.value = "Cleared $removed $label"
+            showMessage("Cleared $removed $label")
         }
     }
 
     fun exportEncryptedVault(uri: Uri, passphrase: String) {
-        viewModelScope.launch {
+        runExclusiveOperation("Encrypting vault backup…") {
             runCatching {
                 repository.exportEncryptedBackup(uri, passphrase)
             }.onSuccess { count ->
-                _snackbarMessage.value = "Encrypted backup saved ($count messages)"
+                showMessage("Encrypted backup saved ($count messages)")
             }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Backup export failed"
+                showMessage(err.message ?: "Backup export failed")
             }
         }
     }
 
     fun importEncryptedVault(uri: Uri, passphrase: String) {
-        viewModelScope.launch {
+        runExclusiveOperation("Decrypting & restoring vault…") {
             runCatching {
                 repository.importEncryptedBackup(uri, passphrase)
             }.onSuccess { summary ->
                 refreshStorageStats()
-                _snackbarMessage.value =
+                showMessage(
                     "Restored ${summary.messagesImported} message(s) across ${summary.conversationsImported} chat(s)"
+                )
             }.onFailure { err ->
-                _snackbarMessage.value = err.message ?: "Backup restore failed"
+                showMessage(err.message ?: "Backup restore failed")
             }
         }
     }
 
     fun wipeEntireVault() {
-        viewModelScope.launch {
+        runExclusiveOperation("Wiping vault data…") {
             repository.wipeEntireVault()
             refreshStorageStats()
-            _snackbarMessage.value = "Entire vault wiped cleanly"
+            showMessage("Entire vault wiped cleanly")
         }
     }
 }

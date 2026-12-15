@@ -10,6 +10,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -122,6 +124,7 @@ private enum class MediaTypeFilter(val label: String) {
     DOCS("Docs")
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediaVaultScreen(
     activeTab: MediaTab,
@@ -142,6 +145,7 @@ fun MediaVaultScreen(
     onBatchDeleteMedia: (Set<Long>) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val is24Hour = rememberIs24HourFormat()
     val previews = remember(allMedia) {
         allMedia.filter { it.source == MediaAssetEntity.SOURCE_NOTIFICATION_PREVIEW }
     }
@@ -158,6 +162,14 @@ fun MediaVaultScreen(
     LaunchedEffect(activeTab) {
         selectedIds = emptySet()
         typeFilter = MediaTypeFilter.ALL
+    }
+
+    // Dismiss inspector cleanly if the currently viewed asset was removed by cleanup or wipe
+    LaunchedEffect(allMedia, inspectedAsset?.id) {
+        val inspectedId = inspectedAsset?.id
+        if (inspectedId != null && allMedia.none { it.id == inspectedId }) {
+            inspectedAsset = null
+        }
     }
 
     val displayed = remember(tabMedia, typeFilter) {
@@ -658,10 +670,13 @@ fun MediaVaultScreen(
                                     shape = RoundedCornerShape(50),
                                     border = BorderStroke(1.dp, OneUiOutline)
                                 ) {
-                                    Text("Want full videos & voice notes? Set up folders", color = OneUiBlue)
+                                    Text("Set Up Full Media Backup", color = OneUiBlue)
                                 }
                             } else {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     Button(
                                         onClick = onOpenFolderGuide,
                                         shape = RoundedCornerShape(50),
@@ -705,6 +720,7 @@ fun MediaVaultScreen(
                 val isSelected = asset.id in activeSelection
                 MediaTile(
                     asset = asset,
+                    is24Hour = is24Hour,
                     isSelected = isSelected,
                     onClick = {
                         if (isSelectionMode) {
@@ -784,6 +800,7 @@ private fun isVoiceNoteAsset(asset: MediaAssetEntity): Boolean {
 @Composable
 private fun MediaTile(
     asset: MediaAssetEntity,
+    is24Hour: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
@@ -917,7 +934,7 @@ private fun MediaTile(
             ) {
                 Text(
                     text = if (isVoiceNote) {
-                        VaultFormatters.formatConversationTime(asset.capturedAt)
+                        VaultFormatters.formatConversationTime(asset.capturedAt, is24Hour)
                     } else {
                         asset.appName ?: asset.folderName ?: VaultFormatters.formatBytes(asset.sizeBytes)
                     },
@@ -968,6 +985,7 @@ private fun MediaInspectorDialog(
     val isVideo = asset.mimeType.startsWith("video/")
     val isAudio = asset.mimeType.startsWith("audio/")
     val isVoiceNote = isVoiceNoteAsset(asset)
+    var showDeleteConfirm by remember(asset.id) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1051,17 +1069,14 @@ private fun MediaInspectorDialog(
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = if (isVoiceNote) "Voice Note" else asset.fileName,
+                        text = when {
+                            isVoiceNote -> "Voice Note"
+                            isVideo -> "Saved Video"
+                            isAudio -> "Audio File"
+                            else -> "Saved Document"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         color = Color.White,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "${asset.fileName} • ${VaultFormatters.formatBytes(asset.sizeBytes)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = TextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1110,13 +1125,15 @@ private fun MediaInspectorDialog(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconButton(
-                        onClick = onOpenExternal,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(OneUiCardElevated.copy(alpha = 0.85f))
-                    ) {
-                        Icon(Icons.Rounded.OpenInNew, contentDescription = "Open with external app", tint = Color.White)
+                    if (isImage) {
+                        IconButton(
+                            onClick = onOpenExternal,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(OneUiCardElevated.copy(alpha = 0.85f))
+                        ) {
+                            Icon(Icons.Rounded.OpenInNew, contentDescription = "Open with external app", tint = Color.White)
+                        }
                     }
                     IconButton(
                         onClick = onShare,
@@ -1127,10 +1144,11 @@ private fun MediaInspectorDialog(
                         Icon(Icons.Rounded.Share, contentDescription = "Share file", tint = OneUiBlue)
                     }
                     IconButton(
-                        onClick = onDelete,
+                        onClick = { showDeleteConfirm = true },
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(OneUiCardElevated.copy(alpha = 0.85f))
+                            .testTag("media_inspector_delete_button")
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete file", tint = DeletedCoral)
                     }
@@ -1171,5 +1189,34 @@ private fun MediaInspectorDialog(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = OneUiCardElevated,
+            title = { Text("Delete vaulted media?") },
+            text = {
+                Text(
+                    "\"${asset.fileName}\" will be permanently removed from Rewind's private storage. Original files on your phone are untouched.",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    }
+                ) {
+                    Text("Delete", color = DeletedCoral)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = TextSecondary)
+                }
+            }
+        )
     }
 }
