@@ -10,7 +10,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.testing.TestLifecycleOwner
 import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedLaunchTracker
 import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedSystemStep
+import com.zynkart.rewind.ui.screens.onboarding.guided.rememberGuidedLaunchTracker
 import com.zynkart.rewind.ui.screens.onboarding.guided.rememberGuidedPhase
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.performClick
 import com.zynkart.rewind.ui.theme.RewindTheme
 import org.junit.Rule
 import org.junit.Test
@@ -81,6 +84,48 @@ class GuidedSystemStepTest {
         composeRule.runOnIdle { satisfied = true }
         composeRule.mainClock.advanceTimeBy(100)
         composeRule.onNodeWithText("Continue").assertIsDisplayed()
+    }
+
+    @Test fun enteringAlreadySatisfiedShowsSuccess() {
+        showStep(isSatisfied = { true })
+        composeRule.onNodeWithText("It worked").assertIsDisplayed()
+        composeRule.onNodeWithText("Continue").assertIsDisplayed()
+        composeRule.onNodeWithText("Open settings").assertDoesNotExist()
+    }
+
+    @Test fun launchSurvivesRecreationAndIsVerifiedOnResume() {
+        var satisfied = false
+        val owner = TestLifecycleOwner(Lifecycle.State.STARTED)
+        val restorer = StateRestorationTester(composeRule)
+        restorer.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                RewindTheme {
+                    val tracker = rememberGuidedLaunchTracker()
+                    val phase = rememberGuidedPhase({ satisfied }, tracker, {})
+                    GuidedSystemStep(
+                        stepLabel = "Step 1",
+                        title = "Turn on access",
+                        body = "Let Rewind read your notifications.",
+                        previewCaption = "tap here, then come back",
+                        preview = { Text("Rewind") },
+                        primaryLabel = "Open settings",
+                        secondaryLabel = "Not now",
+                        phase = phase.value,
+                        successContent = { Text("Access is on") },
+                        failureTitle = "Access is still off",
+                        onPrimary = { tracker.launched = true },
+                        onSecondary = {},
+                        onContinue = {},
+                    )
+                }
+            }
+        }
+        composeRule.onNodeWithText("Open settings").performClick()
+        restorer.emulateSavedInstanceStateRestore()
+        satisfied = true
+        resume(owner)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Access is on").assertIsDisplayed()
     }
 
     private fun resume(owner: TestLifecycleOwner) {

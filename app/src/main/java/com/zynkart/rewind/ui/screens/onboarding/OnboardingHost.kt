@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -100,7 +101,8 @@ fun OnboardingHost(
 ) {
     // Restoring needs the real step list; media steps only exist once apps have loaded.
     // Latched: once a step has rendered, a later loading blip must not discard it.
-    var hasRendered by rememberSaveable { mutableStateOf(false) }
+    // Not saveable: after process death the data it guards is loading again.
+    var hasRendered by remember { mutableStateOf(false) }
     if (state.isMonitoredAppsLoading && !hasRendered) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
         return
@@ -131,7 +133,11 @@ private fun OnboardingHostContent(
     // The step list can shrink under the user (access revoked, app deselected).
     val currentStep = OnboardingFlow.restore(currentId, steps)
 
-    LaunchedEffect(currentStep) { if (!isReplay) actions.saveStep(currentStep) }
+    LaunchedEffect(currentStep) {
+        if (!isReplay) actions.saveStep(currentStep)
+        // Re-verify on every visit to Access, so a revoked grant doesn't keep Test it in the flow.
+        if (currentStep == OnboardingStep.Access) accessConfirmed = false
+    }
 
     BackHandler {
         val previous = OnboardingFlow.previous(currentStep, steps)

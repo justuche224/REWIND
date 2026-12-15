@@ -44,6 +44,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -71,15 +73,27 @@ import kotlinx.coroutines.withTimeoutOrNull
 enum class GuidedPhase { PREVIEW, CHECKING, SUCCESS, FAILED }
 
 /** Plain (non-Compose-state) flag so a launch marked just before ON_RESUME is never stale. */
-class GuidedLaunchTracker { var launched: Boolean = false }
+class GuidedLaunchTracker(launched: Boolean = false) {
+    var launched: Boolean = launched
+
+    companion object {
+        /** Saved on recreation, so returning from Settings into a new activity still verifies. */
+        val Saver: Saver<GuidedLaunchTracker, Boolean> = Saver(
+            save = { it.launched },
+            restore = { GuidedLaunchTracker(it) },
+        )
+    }
+}
 
 @Composable
-fun rememberGuidedLaunchTracker(): GuidedLaunchTracker = remember { GuidedLaunchTracker() }
+fun rememberGuidedLaunchTracker(): GuidedLaunchTracker =
+    rememberSaveable(saver = GuidedLaunchTracker.Saver) { GuidedLaunchTracker() }
 
 /**
  * Verifies a recorded launch on the next resume. Callers set [GuidedLaunchTracker.launched]
  * synchronously right before launching the system screen; the resume observer reads it,
  * clears it, and runs the check. With no recorded launch, resume leaves the phase alone.
+ * A step that is already satisfied on entry opens in [GuidedPhase.SUCCESS].
  */
 @Composable
 fun rememberGuidedPhase(
@@ -89,7 +103,9 @@ fun rememberGuidedPhase(
     checkingTimeoutMs: Long = 2_000,
 ): MutableState<GuidedPhase> {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val phase = remember(lifecycle) { mutableStateOf(GuidedPhase.PREVIEW) }
+    val phase = remember(lifecycle) {
+        mutableStateOf(if (isSatisfied()) GuidedPhase.SUCCESS else GuidedPhase.PREVIEW)
+    }
     val scope = rememberCoroutineScope()
     val latestTracker by rememberUpdatedState(tracker)
     val latestCheck by rememberUpdatedState(onResumeCheck)

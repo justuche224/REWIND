@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingActions
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingHost
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
@@ -156,5 +157,27 @@ class OnboardingHostTest {
         state = OnboardingUiState(isMonitoredAppsLoading = true)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Which chats should Rewind save?").assertIsDisplayed()
+    }
+
+    @Test fun loadingGateIsNotSkippedAfterRestore() {
+        var state by mutableStateOf(OnboardingUiState(isMonitoredAppsLoading = false))
+        val restorer = StateRestorationTester(composeRule)
+        restorer.setContent {
+            RewindTheme {
+                OnboardingHost(
+                    isReplay = false,
+                    savedStepId = "apps",
+                    state = state,
+                    actions = OnboardingActions(),
+                    onExitApp = {},
+                    onFinished = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("Which chats should Rewind save?").assertIsDisplayed()
+        // After process death the app list is loading again; restore must wait for it.
+        state = OnboardingUiState(isMonitoredAppsLoading = true)
+        restorer.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("Which chats should Rewind save?").assertDoesNotExist()
     }
 }

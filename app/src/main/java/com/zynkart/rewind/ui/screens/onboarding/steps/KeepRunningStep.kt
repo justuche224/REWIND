@@ -5,13 +5,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import com.zynkart.rewind.BuildConfig
 import com.zynkart.rewind.ui.screens.onboarding.guided.BatteryDialogPreview
 import com.zynkart.rewind.ui.screens.onboarding.guided.BatteryListPreview
-import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedPhase
 import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedSystemStep
 import com.zynkart.rewind.ui.screens.onboarding.guided.rememberGuidedLaunchTracker
 import com.zynkart.rewind.ui.screens.onboarding.guided.rememberGuidedPhase
@@ -25,18 +23,12 @@ fun KeepRunningStep(
     hasBatteryDialog: Boolean = BuildConfig.HAS_BATTERY_DIALOG,
 ) {
     val tracker = rememberGuidedLaunchTracker()
-    val trackedPhase by rememberGuidedPhase(
+    // Already unrestricted on entry: the phase opens in success, nothing to ask.
+    val phase by rememberGuidedPhase(
         isSatisfied = isBatteryUnrestricted,
         tracker = tracker,
         onResumeCheck = {},
     )
-    // Already unrestricted on entry: nothing to ask, go straight to success.
-    val alreadyUnrestricted = remember { isBatteryUnrestricted() }
-    val phase = if (alreadyUnrestricted && trackedPhase == GuidedPhase.PREVIEW) {
-        GuidedPhase.SUCCESS
-    } else {
-        trackedPhase
-    }
     GuidedSystemStep(
         stepLabel = "Keep it running",
         title = "Keep Rewind running in the background",
