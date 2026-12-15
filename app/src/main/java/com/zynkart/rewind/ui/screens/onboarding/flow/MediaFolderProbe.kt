@@ -12,6 +12,7 @@ data class MediaProbeResult(
     val mediaCount: Int,
     val latestMediaUri: Uri?,
     val countIsCapped: Boolean,
+    val readFailed: Boolean = false,
 )
 
 object MediaFolderProbe {
@@ -22,10 +23,14 @@ object MediaFolderProbe {
         Document.COLUMN_LAST_MODIFIED,
     )
 
-    suspend fun probe(context: Context, treeUri: Uri, maxFiles: Int = 2000): MediaProbeResult =
-        withContext(Dispatchers.IO) {
+    suspend fun probe(context: Context, treeUri: Uri, maxFiles: Int = 2000): MediaProbeResult {
+        require(maxFiles >= 0)
+        return withContext(Dispatchers.IO) {
             val folders = ArrayDeque<String>()
-            folders.addLast(DocumentsContract.getTreeDocumentId(treeUri))
+            val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+            val visited = hashSetOf(rootId)
+            folders.addLast(rootId)
+            var readFailed = false
             var mediaCount = 0
             var latestMediaId: String? = null
             var latestModified = Long.MIN_VALUE
@@ -36,57 +41,58 @@ object MediaFolderProbe {
                     treeUri,
                     folders.removeFirst(),
                 )
-                val childFolders = mutableListOf<String>()
-                var folderMediaCount = 0
-                var folderLatestId = latestMediaId
-                var folderLatestModified = latestModified
                 try {
-                    context.contentResolver.query(childrenUri, childProjection, null, null, null)
-                        ?.use { cursor ->
-                            val idIndex = cursor.getColumnIndex(Document.COLUMN_DOCUMENT_ID)
-                            val mimeIndex = cursor.getColumnIndex(Document.COLUMN_MIME_TYPE)
-                            val nameIndex = cursor.getColumnIndex(Document.COLUMN_DISPLAY_NAME)
-                            val modifiedIndex = cursor.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
-                            if (idIndex < 0 || mimeIndex < 0) return@use
+                    val cursor = context.contentResolver.query(childrenUri, childProjection, null, null, null)
+                    if (cursor == null) {
+                        readFailed = true
+                        continue
+                    }
+                    cursor.use {
+                        val idIndex = cursor.getColumnIndex(Document.COLUMN_DOCUMENT_ID)
+                        val mimeIndex = cursor.getColumnIndex(Document.COLUMN_MIME_TYPE)
+                        if (idIndex < 0 || mimeIndex < 0) {
+                            readFailed = true
+                            return@use
+                        }
+                        val nameIndex = cursor.getColumnIndex(Document.COLUMN_DISPLAY_NAME)
+                        val modifiedIndex = cursor.getColumnIndex(Document.COLUMN_LAST_MODIFIED)
 
-                            while (folderMediaCount < maxFiles - mediaCount && cursor.moveToNext()) {
-                                ensureActive()
-                                val id = cursor.getString(idIndex) ?: continue
-                                val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else ""
-                                if (name.startsWith(".")) continue
+                        while (mediaCount < maxFiles && cursor.moveToNext()) {
+                            ensureActive()
+                            val id = cursor.getString(idIndex) ?: continue
+                            val name = if (nameIndex >= 0) cursor.getString(nameIndex).orEmpty() else ""
+                            if (name.startsWith(".")) continue
 
-                                val mimeType = cursor.getString(mimeIndex).orEmpty()
-                                if (mimeType == Document.MIME_TYPE_DIR) {
-                                    if (name != "Sent") childFolders.add(id)
-                                    continue
-                                }
-                                if (!mimeType.startsWith("image/") && !mimeType.startsWith("video/")) continue
+                            val mimeType = cursor.getString(mimeIndex).orEmpty()
+                            if (mimeType == Document.MIME_TYPE_DIR) {
+                                if (name != "Sent" && visited.add(id)) folders.addLast(id)
+                                continue
+                            }
+                            if (!mimeType.startsWith("image/") && !mimeType.startsWith("video/")) continue
 
-                                folderMediaCount++
-                                val modified = if (modifiedIndex >= 0 && !cursor.isNull(modifiedIndex)) {
-                                    cursor.getLong(modifiedIndex)
-                                } else {
-                                    0L
-                                }
-                                if (folderLatestId == null || modified > folderLatestModified) {
-                                    folderLatestId = id
-                                    folderLatestModified = modified
-                                }
+                            mediaCount++
+                            val modified = if (modifiedIndex >= 0 && !cursor.isNull(modifiedIndex)) {
+                                cursor.getLong(modifiedIndex)
+                            } else {
+                                0L
+                            }
+                            if (latestMediaId == null || modified > latestModified) {
+                                latestMediaId = id
+                                latestModified = modified
                             }
                         }
+                    }
                 } catch (_: SecurityException) {
-                    continue
+                    readFailed = true
                 }
-                folders.addAll(childFolders)
-                mediaCount += folderMediaCount
-                latestMediaId = folderLatestId
-                latestModified = folderLatestModified
             }
 
             MediaProbeResult(
                 mediaCount = mediaCount,
                 latestMediaUri = latestMediaId?.let { DocumentsContract.buildDocumentUriUsingTree(treeUri, it) },
                 countIsCapped = mediaCount >= maxFiles,
+                readFailed = readFailed,
             )
         }
+    }
 }
