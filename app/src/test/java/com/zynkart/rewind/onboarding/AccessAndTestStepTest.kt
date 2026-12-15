@@ -69,7 +69,7 @@ class AccessAndTestStepTest {
     @Test fun deniedPostPermissionStillContinues() {
         permissionResult = false
         show("test", OnboardingUiState(hasNotificationAccess = true, hasPostNotificationPermission = false))
-        composeRule.onNodeWithText("So Rewind can send you a test and quiet alerts.").assertIsDisplayed()
+        composeRule.onNodeWithText("Rewind needs to show notifications to send you a test and quiet alerts.").assertIsDisplayed()
         composeRule.onNodeWithText("Send a test").performClick()
         composeRule.onNodeWithText(
             "Notifications are off for Rewind, so we can't send a test. Rewind will still save your chats.",

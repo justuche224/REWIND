@@ -6,6 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.zynkart.rewind.data.local.MonitoredAppEntity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -54,6 +57,12 @@ class OnboardingHostTest {
     private fun pressBack() {
         composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
+    }
+
+    @Test fun welcomeScrollsSoLargeTextDoesNotClip() {
+        show()
+        composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasText("Never miss what they unsent.")))
+            .assertExists()
     }
 
     @Test fun firstRunBackOnWelcomeExitsApp() {

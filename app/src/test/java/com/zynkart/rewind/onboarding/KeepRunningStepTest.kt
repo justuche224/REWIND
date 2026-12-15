@@ -47,8 +47,10 @@ class KeepRunningStepTest {
     @Test fun playFlavorShowsListCaption() {
         show(unrestricted = false, hasBatteryDialog = false)
         composeRule.onNodeWithText("Keep Rewind running in the background").assertIsDisplayed()
-        composeRule.onNodeWithText("Find Rewind, choose \"Allow\" or \"Unrestricted\", then come back.")
+        composeRule.onNodeWithText("Scroll to Rewind, tap it, choose Unrestricted, then come back.")
             .assertExists()
+        composeRule.onNode(hasText("Open battery settings") and hasClickAction()).assertIsDisplayed()
+        composeRule.onNode(hasText("Allow") and hasClickAction()).assertDoesNotExist()
     }
 
     @Test fun directFlavorShowsDialogCaption() {

@@ -15,4 +15,7 @@
     <string name="media_pick_parent_hint">To back up everything, choose the %1$s folder instead.</string>
     <string name="media_pick_parent_action">Choose the %1$s folder</string>
     <string name="access_preview_caption">Find Rewind in the list, turn it on, then come back.</string>
+    <string name="test_permission_rationale">Rewind needs to show notifications to send you a test and quiet alerts.</string>
+    <string name="battery_open_settings">Open battery settings</string>
+    <string name="battery_list_caption">Scroll to Rewind, tap it, choose Unrestricted, then come back.</string>
 </resources>
