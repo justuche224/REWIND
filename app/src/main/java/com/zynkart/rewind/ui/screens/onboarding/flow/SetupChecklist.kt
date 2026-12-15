@@ -2,8 +2,6 @@ package com.zynkart.rewind.ui.screens.onboarding.flow
 
 import com.zynkart.rewind.data.local.WatchedFolderEntity
 import com.zynkart.rewind.ui.components.PopularAppFolderGroup
-import com.zynkart.rewind.ui.components.PresetCoverageState
-import com.zynkart.rewind.ui.components.SafFolderPathHelper
 import com.zynkart.rewind.ui.components.SocialMediaFolderCatalog
 
 sealed interface SetupItem {
@@ -41,10 +39,11 @@ object SetupChecklist {
             val item = SetupItem.MediaMissing(group.appKey, group.appName)
             if (item.id in dismissedIds) continue
 
-            when (SafFolderPathHelper.resolvePresetCoverage(group.primaryPreset, watchedFolders)) {
-                PresetCoverageState.NotConnected, is PresetCoverageState.Paused -> add(item)
-                is PresetCoverageState.Active, is PresetCoverageState.CoveredByParent -> Unit
+            val hasConnectedFolder = watchedFolders.any { folder ->
+                folder.isEnabled &&
+                    MediaConnectionVerifier.evaluate(group.primaryPreset, folder.treeUri) is MediaConnectResult.Connected
             }
+            if (!hasConnectedFolder) add(item)
         }
     }
 }
