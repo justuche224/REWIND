@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +27,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -55,10 +60,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,14 +143,21 @@ fun ThreadDetailScreen(
     val clipboardManager = LocalClipboardManager.current
     val is24Hour = rememberIs24HourFormat()
     val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val convId = conversation?.id
 
-    var showDeleteConfirm by remember { mutableStateOf(false) }
-    var showOverflowMenu by remember { mutableStateOf(false) }
-    var fullscreenImagePath by remember { mutableStateOf<String?>(null) }
-    var showSearchBar by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var activeFilter by remember { mutableStateOf(ThreadFilter.ALL) }
-    var hasAutoScrolledInitial by remember(conversation?.id) { mutableStateOf(false) }
+    var showDeleteConfirm by remember(convId) { mutableStateOf(false) }
+    var showOverflowMenu by remember(convId) { mutableStateOf(false) }
+    var fullscreenImagePath by remember(convId) { mutableStateOf<String?>(null) }
+    var showSearchBar by remember(convId) { mutableStateOf(false) }
+    var searchQuery by remember(convId) { mutableStateOf("") }
+    var activeFilter by remember(convId) { mutableStateOf(ThreadFilter.ALL) }
+    var hasAutoScrolledInitial by remember(convId) { mutableStateOf(false) }
+
+    BackHandler(enabled = showSearchBar) {
+        showSearchBar = false
+        searchQuery = ""
+    }
 
     val hasSpecialMessages = remember(messages) {
         messages.any { it.message.isDeleted || it.message.isEdited || !it.message.previewImagePath.isNullOrBlank() }
@@ -185,8 +200,19 @@ fun ThreadDetailScreen(
         result
     }
 
+    val showJumpToLatest by remember(timelineItems.size) {
+        derivedStateOf {
+            if (timelineItems.size <= 4) {
+                false
+            } else {
+                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                (timelineItems.lastIndex - lastVisible) > 3
+            }
+        }
+    }
+
     // Auto-scroll to newest message on initial open and when new messages arrive while viewing unfiltered latest
-    LaunchedEffect(timelineItems.size, activeFilter, searchQuery) {
+    LaunchedEffect(convId, timelineItems.size, activeFilter, searchQuery) {
         if (timelineItems.isNotEmpty() && activeFilter == ThreadFilter.ALL && searchQuery.isBlank()) {
             val lastIndex = timelineItems.lastIndex
             if (!hasAutoScrolledInitial) {
@@ -204,8 +230,11 @@ fun ThreadDetailScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = AmoledBlack,
+        // Parent EchoVaultRoot Scaffold already applies WindowInsets.safeDrawing
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = AmoledBlack,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
@@ -489,32 +518,75 @@ fun ThreadDetailScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(timelineItems, key = { it.key }) { item ->
-                        when (item) {
-                            is ThreadListItem.DateHeader -> {
-                                DateDividerPill(label = item.label)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(timelineItems, key = { it.key }) { item ->
+                            when (item) {
+                                is ThreadListItem.DateHeader -> {
+                                    DateDividerPill(label = item.label)
+                                }
+                                is ThreadListItem.MessageEntry -> {
+                                    MessageBubbleCard(
+                                        item = item.data,
+                                        isGroup = conversation?.isGroup == true,
+                                        is24Hour = is24Hour,
+                                        onCopy = { text ->
+                                            clipboardManager.setText(AnnotatedString(text))
+                                            onCopiedMessage("Copied to clipboard")
+                                        },
+                                        onOpenImage = { path -> fullscreenImagePath = path }
+                                    )
+                                }
                             }
-                            is ThreadListItem.MessageEntry -> {
-                                MessageBubbleCard(
-                                    item = item.data,
-                                    isGroup = conversation?.isGroup == true,
-                                    is24Hour = is24Hour,
-                                    onCopy = { text ->
-                                        clipboardManager.setText(AnnotatedString(text))
-                                        onCopiedMessage("Copied to clipboard")
-                                    },
-                                    onOpenImage = { path -> fullscreenImagePath = path }
+                        }
+                        item { Spacer(Modifier.height(16.dp)) }
+                    }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showJumpToLatest,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 16.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                if (timelineItems.isNotEmpty()) {
+                                    coroutineScope.launch {
+                                        listState.animateScrollToItem(timelineItems.lastIndex)
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(50),
+                            color = OneUiCardElevated,
+                            border = BorderStroke(1.dp, OneUiBlue.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("thread_jump_latest_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ArrowDownward,
+                                    contentDescription = "Jump to latest message",
+                                    tint = OneUiBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Latest",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = OneUiBlue
                                 )
                             }
                         }
                     }
-                    item { Spacer(Modifier.height(16.dp)) }
                 }
             }
         }
@@ -592,7 +664,7 @@ private fun MessageBubbleCard(
 ) {
     val msg = item.message
     val context = LocalContext.current
-    var showRevisions by remember { mutableStateOf(msg.isEdited) }
+    var showRevisions by remember(msg.id, msg.isEdited) { mutableStateOf(msg.isEdited) }
     var previewLoadFailed by remember(msg.previewImagePath) { mutableStateOf(false) }
 
     val bubbleColor = when {
@@ -761,13 +833,30 @@ private fun MessageBubbleCard(
 
                                 AnimatedVisibility(visible = showRevisions) {
                                     Column(modifier = Modifier.padding(top = 8.dp)) {
-                                        Text(
-                                            text = "Original: ${msg.originalText}",
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                textDecoration = TextDecoration.LineThrough
-                                            ),
-                                            color = TextSecondary
-                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Text(
+                                                text = "Original: ${msg.originalText}",
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    textDecoration = TextDecoration.LineThrough
+                                                ),
+                                                color = TextSecondary,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            IconButton(
+                                                onClick = { onCopy(msg.originalText) },
+                                                modifier = Modifier.testTag("copy_original_${msg.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = "Copy original message",
+                                                    tint = EditedAmber,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
                                         val sorted = remember(item.revisions) {
                                             item.revisions.sortedBy { it.changedAt }
                                         }

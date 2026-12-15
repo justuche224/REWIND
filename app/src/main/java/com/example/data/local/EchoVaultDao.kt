@@ -180,6 +180,12 @@ interface EchoVaultDao {
     @Query("DELETE FROM media_assets WHERE source = :source")
     suspend fun deleteMediaBySource(source: String): Int
 
+    @Query("SELECT originUri FROM media_assets")
+    suspend fun getAllMediaOriginUris(): List<String>
+
+    @Query("SELECT originUri FROM dismissed_media")
+    suspend fun getAllDismissedOriginUris(): List<String>
+
     @Query("SELECT EXISTS(SELECT 1 FROM dismissed_media WHERE originUri = :originUri)")
     suspend fun isMediaDismissed(originUri: String): Boolean
 
@@ -324,7 +330,7 @@ interface EchoVaultDao {
         )
     }
 
-    private suspend fun isPathUnreferenced(path: String): Boolean {
+    suspend fun isPathUnreferenced(path: String): Boolean {
         return countMessageReferencesToPath(path) == 0 && countMediaAssetReferencesToPath(path) == 0
     }
 
@@ -351,8 +357,34 @@ interface EchoVaultDao {
     @Query("UPDATE monitored_apps SET capturedCount = capturedCount + 1 WHERE packageName = :packageName")
     suspend fun incrementAppCapturedCount(packageName: String)
 
-    @Query("DELETE FROM monitored_apps WHERE packageName NOT IN (:installedPackages) AND capturedCount = 0")
-    suspend fun deleteUninstalledAppsWithoutHistory(installedPackages: List<String>)
+    @Query("DELETE FROM monitored_apps WHERE packageName = :packageName AND capturedCount = 0")
+    suspend fun deleteMonitoredAppWithoutHistory(packageName: String)
+
+    @Transaction
+    suspend fun syncInstalledAppsAtomic(discovered: List<MonitoredAppEntity>) {
+        if (discovered.isEmpty()) return
+        val existingByPkg = getAllMonitoredAppsOnce().associateBy { it.packageName }
+        val discoveredPkgs = HashSet<String>(discovered.size)
+        val toInsert = mutableListOf<MonitoredAppEntity>()
+
+        for (app in discovered) {
+            discoveredPkgs.add(app.packageName)
+            val existing = existingByPkg[app.packageName]
+            if (existing == null) {
+                toInsert.add(app)
+            } else if (existing.appLabel != app.appLabel) {
+                updateAppLabel(app.packageName, app.appLabel)
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            insertMonitoredApps(toInsert)
+        }
+        for (existing in existingByPkg.values) {
+            if (existing.capturedCount == 0 && existing.packageName !in discoveredPkgs) {
+                deleteMonitoredAppWithoutHistory(existing.packageName)
+            }
+        }
+    }
 
     // ---- Watched SAF Folders ----
 
@@ -386,6 +418,12 @@ interface EchoVaultDao {
 
     @Query("UPDATE watched_folders SET isEnabled = :enabled WHERE treeUri = :treeUri")
     suspend fun setWatchedFolderEnabled(treeUri: String, enabled: Boolean)
+
+    @Query("UPDATE watched_folders SET lastScannedAt = 0")
+    suspend fun resetAllFolderScanTimestamps()
+
+    @Query("UPDATE watched_folders SET lastScannedAt = 0 WHERE treeUri = :treeUri")
+    suspend fun resetFolderScanTimestamp(treeUri: String)
 
     @Query("UPDATE watched_folders SET lastScannedAt = :timestamp, filesBackedUpCount = filesBackedUpCount + :addedCount WHERE treeUri = :treeUri")
     suspend fun recordFolderScan(treeUri: String, timestamp: Long, addedCount: Int)

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Visibility
@@ -34,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,7 +90,12 @@ fun BackupPassphraseDialog(
                     onValueChange = { passphrase = it },
                     label = { Text("Passphrase") },
                     singleLine = true,
+                    isError = passphrase.isNotEmpty() && tooShort,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        autoCorrectEnabled = false
+                    ),
                     trailingIcon = {
                         IconButton(onClick = { showPassword = !showPassword }) {
                             Icon(
@@ -111,6 +118,14 @@ fun BackupPassphraseDialog(
                         .testTag("backup_passphrase_input")
                 )
 
+                if (passphrase.isNotEmpty() && tooShort) {
+                    Text(
+                        text = "Enter at least ${VaultBackupCrypto.MIN_PASSWORD_LENGTH} characters (${passphrase.length}/${VaultBackupCrypto.MIN_PASSWORD_LENGTH})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DeletedCoral
+                    )
+                }
+
                 if (isExport) {
                     OutlinedTextField(
                         value = confirmPassphrase,
@@ -118,6 +133,10 @@ fun BackupPassphraseDialog(
                         label = { Text("Confirm passphrase") },
                         singleLine = true,
                         visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false
+                        ),
                         isError = confirmPassphrase.isNotEmpty() && mismatch,
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(

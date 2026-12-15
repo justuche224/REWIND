@@ -9,8 +9,11 @@ import com.example.data.prefs.SafScanRules
 import com.example.data.prefs.VaultPreferences
 import com.example.data.storage.VaultFileManager
 import com.example.ui.components.SafFolderPathHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -328,11 +331,16 @@ class SafMediaSyncEngine(
             val rules = preferences.getSettings().safScanRules
             val maxPerFolder = rules.maxFilesPerScan.coerceIn(10, 1000)
 
+            // Batch-load known & dismissed origin URIs once per sync pass (eliminates N+1 queries)
+            val existingOriginUris = dao.getAllMediaOriginUris().toHashSet()
+            val dismissedOriginUris = dao.getAllDismissedOriginUris().toHashSet()
+
             var totalAdded = 0
             var totalSkippedByRules = 0
             var scannedCount = 0
 
             for (folder in folders) {
+                currentCoroutineContext().ensureActive()
                 val treeUri = runCatching { Uri.parse(folder.treeUri) }.getOrNull() ?: continue
                 val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
                     ?: continue
@@ -366,49 +374,87 @@ class SafMediaSyncEngine(
                 scannedCount++
                 totalSkippedByRules += skippedCounter[0]
 
-                // Snapshot newest files first so recent attachments are preserved before deletion
-                val candidates = collected
-                    .sortedByDescending { it.lastModified }
-                    .take(maxPerFolder)
+                // Snapshot newest files first; apply maxPerFolder cap to NEWLY backed-up files
+                // so already-archived or dismissed entries never starve older eligible files.
+                val candidates = collected.sortedByDescending { it.lastModified }
 
                 var addedForFolder = 0
                 for (doc in candidates) {
+                    currentCoroutineContext().ensureActive()
+                    if (addedForFolder >= maxPerFolder) break
+
                     val originKey = doc.uri.toString()
-                    if (dao.getMediaByOriginUri(originKey) != null) continue
-                    if (dao.isMediaDismissed(originKey)) continue
+                    if (originKey in existingOriginUris) continue
+                    if (originKey in dismissedOriginUris) continue
 
                     // If a large file was modified just moments ago, make sure the app finished writing it
                     // before copying; otherwise defer it to the next staggered follow-up pass.
                     if (isActivelyGrowingFile(doc)) continue
 
-                    val copied = runCatching {
+                    val maxAllowedBytes = if (doc.mimeType.startsWith("video/")) {
+                        rules.maxVideoSizeBytes
+                    } else {
+                        rules.maxFileSizeBytes
+                    }
+
+                    val copied = try {
                         context.contentResolver.openInputStream(doc.uri)?.use { stream ->
                             fileManager.copyStreamToMediaVault(
                                 inputStream = stream,
                                 suggestedName = doc.name,
-                                uniqueSeed = "$originKey|${doc.lastModified}"
+                                uniqueSeed = "$originKey|${doc.lastModified}",
+                                maxBytes = maxAllowedBytes
                             )
                         }
-                    }.getOrNull() ?: continue
-                    if (copied.second <= 0L) continue
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    } ?: continue
 
-                    val inserted = dao.insertMediaAsset(
-                        MediaAssetEntity(
-                            source = MediaAssetEntity.SOURCE_SAF_BACKUP,
-                            originUri = originKey,
-                            vaultFilePath = copied.first,
-                            mimeType = doc.mimeType,
-                            fileName = doc.name.ifBlank { copied.first.substringAfterLast('/') },
-                            sizeBytes = copied.second,
-                            conversationId = null,
-                            appName = null,
-                            folderName = doc.labelFolderName,
-                            capturedAt = doc.lastModified.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    if (copied.second <= 0L) {
+                        if (dao.isPathUnreferenced(copied.first)) {
+                            fileManager.deleteFileQuietly(copied.first)
+                        }
+                        continue
+                    }
+
+                    val inserted = try {
+                        dao.insertMediaAsset(
+                            MediaAssetEntity(
+                                source = MediaAssetEntity.SOURCE_SAF_BACKUP,
+                                originUri = originKey,
+                                vaultFilePath = copied.first,
+                                mimeType = doc.mimeType,
+                                fileName = doc.name.ifBlank { copied.first.substringAfterLast('/') },
+                                sizeBytes = copied.second,
+                                conversationId = null,
+                                appName = null,
+                                folderName = doc.labelFolderName,
+                                capturedAt = doc.lastModified.takeIf { it > 0L } ?: System.currentTimeMillis()
+                            )
                         )
-                    )
+                    } catch (ce: CancellationException) {
+                        if (dao.isPathUnreferenced(copied.first)) {
+                            fileManager.deleteFileQuietly(copied.first)
+                        }
+                        throw ce
+                    } catch (_: Throwable) {
+                        if (dao.isPathUnreferenced(copied.first)) {
+                            fileManager.deleteFileQuietly(copied.first)
+                        }
+                        -1L
+                    }
+
                     if (inserted != -1L) {
+                        existingOriginUris.add(originKey)
                         addedForFolder++
                         totalAdded++
+                    } else {
+                        existingOriginUris.add(originKey)
+                        if (dao.isPathUnreferenced(copied.first)) {
+                            fileManager.deleteFileQuietly(copied.first)
+                        }
                     }
                 }
 

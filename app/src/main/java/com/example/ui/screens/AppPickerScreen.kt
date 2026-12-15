@@ -23,11 +23,13 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.MonitoredAppEntity
@@ -59,6 +62,7 @@ import com.example.ui.theme.OneUiBlueContainer
 import com.example.ui.theme.OneUiCard
 import com.example.ui.theme.OneUiCardElevated
 import com.example.ui.theme.OneUiDivider
+import com.example.ui.theme.OneUiOutline
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 
@@ -71,6 +75,7 @@ private enum class AppListFilter(val label: String) {
 @Composable
 fun AppPickerScreen(
     apps: List<MonitoredAppEntity>,
+    isLoading: Boolean = false,
     searchQuery: String,
     hasNotificationAccess: Boolean,
     onSearchChange: (String) -> Unit,
@@ -283,9 +288,32 @@ fun AppPickerScreen(
             }
         }
 
-        if (messagingApps.isEmpty() && otherApps.isEmpty()) {
+        if (isLoading && apps.isEmpty()) {
+            item(key = "apps_loading") {
+                OneUiGroupCard(modifier = Modifier.padding(top = 8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(28.dp),
+                            strokeWidth = 2.5.dp,
+                            color = OneUiBlue
+                        )
+                        Text(
+                            text = "Loading installed apps…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        } else if (messagingApps.isEmpty() && otherApps.isEmpty()) {
             item(key = "apps_empty") {
-                OneUiGroupCard {
+                OneUiGroupCard(modifier = Modifier.padding(top = 8.dp)) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -297,8 +325,23 @@ fun AppPickerScreen(
                         Text(
                             "Try clearing your search or tapping refresh to rescan installed apps.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
                         )
+                        if (searchQuery.isNotBlank() || filter != AppListFilter.ALL) {
+                            Spacer(Modifier.height(14.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    onSearchChange("")
+                                    filter = AppListFilter.ALL
+                                },
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(1.dp, OneUiOutline),
+                                modifier = Modifier.testTag("apps_reset_filters_button")
+                            ) {
+                                Text("Reset Filters", color = OneUiBlue)
+                            }
+                        }
                     }
                 }
             }

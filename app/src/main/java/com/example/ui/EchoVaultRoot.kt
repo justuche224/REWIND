@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +32,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -52,6 +55,7 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,6 +64,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,6 +101,7 @@ import com.example.ui.screens.VaultSettingsScreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.OneUiBlue
 import com.example.ui.theme.OneUiBlueContainer
+import com.example.ui.theme.OneUiCardElevated
 import com.example.ui.theme.OneUiDivider
 import com.example.ui.theme.OneUiSurface
 import com.example.ui.theme.TextSecondary
@@ -161,6 +168,7 @@ fun EchoVaultRoot(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val chatsState by viewModel.chatsUiState.collectAsStateWithLifecycle()
+    val allConversationIds by viewModel.allConversationIds.collectAsStateWithLifecycle()
     val hasNotificationAccess by viewModel.hasNotificationAccess.collectAsStateWithLifecycle()
     val isListenerConnected by viewModel.isListenerConnected.collectAsStateWithLifecycle()
     val isBatteryUnrestricted by viewModel.isBatteryUnrestricted.collectAsStateWithLifecycle()
@@ -170,11 +178,13 @@ fun EchoVaultRoot(
     val isScanningSaf by viewModel.isScanningSaf.collectAsStateWithLifecycle()
     val appSearch by viewModel.appSearchQuery.collectAsStateWithLifecycle()
     val monitoredApps by viewModel.monitoredApps.collectAsStateWithLifecycle()
+    val isMonitoredAppsLoading by viewModel.isMonitoredAppsLoading.collectAsStateWithLifecycle()
     val watchedFolders by viewModel.watchedFolders.collectAsStateWithLifecycle()
     val ignoredConversations by viewModel.ignoredConversations.collectAsStateWithLifecycle()
     val settings by viewModel.vaultSettings.collectAsStateWithLifecycle()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
-    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val busyOperationLabel by viewModel.busyOperationLabel.collectAsStateWithLifecycle()
+    val pendingNavigationConversationId by viewModel.pendingNavigationConversationId.collectAsStateWithLifecycle()
 
     val ignoredKeys = remember(ignoredConversations) {
         ignoredConversations.map { it.conversationKey }.toSet()
@@ -186,25 +196,25 @@ fun EchoVaultRoot(
     // Selected conversation for Expanded / Tablet List-Detail mode
     var selectedTabletConversationId by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    // Pending SAF / Export / Backup targets
-    var pendingExportConversationId by remember { mutableStateOf<Long?>(null) }
-    var pendingBackupExportUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingBackupImportUri by remember { mutableStateOf<Uri?>(null) }
+    // Pending SAF / Export / Backup targets (saved across activity recreation while system picker is open)
+    var pendingExportConversationId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var pendingBackupExportUriStr by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingBackupImportUriStr by rememberSaveable { mutableStateOf<String?>(null) }
     var showMediaFolderGuide by rememberSaveable { mutableStateOf(false) }
     var openFolderGuideWithTips by rememberSaveable { mutableStateOf(false) }
     var showSafScannerRules by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(snackbarMessage) {
-        snackbarMessage?.let { msg ->
+    LaunchedEffect(viewModel) {
+        viewModel.snackbarEvents.collect { msg ->
+            snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
-            viewModel.consumeSnackbar()
         }
     }
 
-    // Clear tablet detail selection if that conversation was deleted
-    LaunchedEffect(chatsState.conversations, selectedTabletConversationId) {
+    // Clear tablet detail selection ONLY if that conversation was actually deleted (not merely filtered out)
+    LaunchedEffect(allConversationIds, chatsState.isLoading, selectedTabletConversationId) {
         val currentId = selectedTabletConversationId
-        if (currentId != null && chatsState.conversations.none { it.id == currentId }) {
+        if (!chatsState.isLoading && currentId != null && currentId !in allConversationIds) {
             selectedTabletConversationId = null
         }
     }
@@ -253,7 +263,7 @@ fun EchoVaultRoot(
         contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         if (uri != null) {
-            pendingBackupExportUri = uri
+            pendingBackupExportUriStr = uri.toString()
         }
     }
 
@@ -261,7 +271,7 @@ fun EchoVaultRoot(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            pendingBackupImportUri = uri
+            pendingBackupImportUriStr = uri.toString()
         }
     }
 
@@ -371,6 +381,20 @@ fun EchoVaultRoot(
     ) {
         val useRail = maxWidth >= 600.dp
         val useListDetail = maxWidth >= 840.dp
+
+        // Deep-link directly into the conversation when user taps a quiet deletion/edit alert
+        LaunchedEffect(pendingNavigationConversationId, useListDetail) {
+            val targetId = pendingNavigationConversationId ?: return@LaunchedEffect
+            if (useListDetail) {
+                selectedTabletConversationId = targetId
+                navigateTopLevel(Routes.CHATS)
+            } else {
+                navController.navigate(Routes.thread(targetId)) {
+                    launchSingleTop = true
+                }
+            }
+            viewModel.consumePendingNavigationConversationId()
+        }
 
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -664,6 +688,7 @@ fun EchoVaultRoot(
                         composable(Routes.APPS) {
                             AppPickerScreen(
                                 apps = monitoredApps,
+                                isLoading = isMonitoredAppsLoading,
                                 searchQuery = appSearch,
                                 hasNotificationAccess = hasNotificationAccess,
                                 onSearchChange = viewModel::updateAppSearch,
@@ -748,26 +773,59 @@ fun EchoVaultRoot(
         )
     }
 
-    pendingBackupExportUri?.let { uri ->
+    pendingBackupExportUriStr?.let { uriStr ->
         BackupPassphraseDialog(
             isExport = true,
-            onDismiss = { pendingBackupExportUri = null },
+            onDismiss = { pendingBackupExportUriStr = null },
             onConfirm = { passphrase ->
-                pendingBackupExportUri = null
-                viewModel.exportEncryptedVault(uri, passphrase)
+                pendingBackupExportUriStr = null
+                viewModel.exportEncryptedVault(Uri.parse(uriStr), passphrase)
             }
         )
     }
 
-    pendingBackupImportUri?.let { uri ->
+    pendingBackupImportUriStr?.let { uriStr ->
         BackupPassphraseDialog(
             isExport = false,
-            onDismiss = { pendingBackupImportUri = null },
+            onDismiss = { pendingBackupImportUriStr = null },
             onConfirm = { passphrase ->
-                pendingBackupImportUri = null
-                viewModel.importEncryptedVault(uri, passphrase)
+                pendingBackupImportUriStr = null
+                viewModel.importEncryptedVault(Uri.parse(uriStr), passphrase)
             }
         )
+    }
+
+    busyOperationLabel?.let { label ->
+        Dialog(
+            onDismissRequest = {},
+            properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = OneUiCardElevated,
+                border = BorderStroke(1.dp, OneUiDivider)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.5.dp,
+                        color = OneUiBlue
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
     }
 }
 

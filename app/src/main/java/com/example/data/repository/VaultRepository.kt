@@ -6,11 +6,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import com.example.data.local.ConversationEntity
 import com.example.data.local.EchoVaultDao
+import com.example.data.local.EchoVaultDatabase
 import com.example.data.local.IgnoredConversationEntity
 import com.example.data.local.MediaAssetEntity
 import com.example.data.local.MessageWithRevisions
 import com.example.data.local.MonitoredAppEntity
 import com.example.data.local.WatchedFolderEntity
+import com.example.data.prefs.SafScanRules
 import com.example.data.prefs.VaultPreferences
 import com.example.data.prefs.VaultSettings
 import com.example.data.storage.VaultBackupManager
@@ -25,11 +27,12 @@ import java.util.concurrent.TimeUnit
 
 class VaultRepository(
     private val context: Context,
+    private val database: EchoVaultDatabase,
     private val dao: EchoVaultDao,
     val preferences: VaultPreferences,
     val fileManager: VaultFileManager
 ) {
-    val backupManager: VaultBackupManager = VaultBackupManager(context, dao)
+    val backupManager: VaultBackupManager = VaultBackupManager(context, database, dao)
     companion object {
         val DEFAULT_MESSAGING_PACKAGES: Set<String> = setOf(
             "com.whatsapp",
@@ -106,11 +109,7 @@ class VaultRepository(
             .distinctBy { it.packageName }
 
         if (discovered.isNotEmpty()) {
-            dao.insertMonitoredApps(discovered)
-            discovered.forEach { app ->
-                dao.updateAppLabel(app.packageName, app.appLabel)
-            }
-            dao.deleteUninstalledAppsWithoutHistory(discovered.map { it.packageName })
+            dao.syncInstalledAppsAtomic(discovered)
         }
     }
 
@@ -124,7 +123,9 @@ class VaultRepository(
 
     suspend fun setConversationsPinned(ids: List<Long>, pinned: Boolean) {
         if (ids.isEmpty()) return
-        dao.setConversationsPinned(ids, pinned)
+        ids.chunked(500).forEach { chunk ->
+            dao.setConversationsPinned(chunk, pinned)
+        }
     }
 
     suspend fun deleteConversation(conversationId: Long) = withContext(Dispatchers.IO) {
@@ -208,7 +209,16 @@ class VaultRepository(
 
     suspend fun setWatchedFolderEnabled(treeUri: String, enabled: Boolean) = withContext(Dispatchers.IO) {
         dao.setWatchedFolderEnabled(treeUri, enabled)
+        if (enabled) {
+            dao.resetFolderScanTimestamp(treeUri)
+        }
         syncSafPeriodicSchedule()
+    }
+
+    suspend fun updateSafScanRules(rules: SafScanRules) = withContext(Dispatchers.IO) {
+        preferences.updateSafScanRules(rules)
+        // Reset incremental watermarks so newly enabled types or raised size limits pick up existing files
+        dao.resetAllFolderScanTimestamps()
     }
 
     suspend fun removeWatchedFolder(treeUri: String) = withContext(Dispatchers.IO) {

@@ -34,6 +34,7 @@ class EchoVaultApp : Application() {
         fileManager = VaultFileManager(this)
         repository = VaultRepository(
             context = this,
+            database = database,
             dao = database.dao(),
             preferences = preferences,
             fileManager = fileManager

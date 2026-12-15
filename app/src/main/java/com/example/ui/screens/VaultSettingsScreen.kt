@@ -334,8 +334,8 @@ fun VaultSettingsScreen(
                             color = TextSecondary
                         )
                         Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            VaultSettings.LOCK_TIMEOUT_OPTIONS.forEach { sec ->
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(VaultSettings.LOCK_TIMEOUT_OPTIONS) { sec ->
                                 val selected = settings.autoLockTimeoutSeconds == sec
                                 FilterChip(
                                     selected = selected,
@@ -415,14 +415,44 @@ fun VaultSettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     StorageBreakdownBar(stats = storageStats)
                     Spacer(Modifier.height(12.dp))
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        StorageLegendDot("Messages", storageStats.databaseBytes, OneUiBlue)
-                        StorageLegendDot("Avatars", storageStats.avatarsBytes, LiveEmerald)
-                        StorageLegendDot("Previews", storageStats.previewsBytes, EditedAmber)
-                        StorageLegendDot("Folders", storageStats.safMediaBytes, MediaViolet)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            StorageLegendDot(
+                                label = "Messages",
+                                bytes = storageStats.databaseBytes,
+                                color = OneUiBlue,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StorageLegendDot(
+                                label = "Avatars",
+                                bytes = storageStats.avatarsBytes,
+                                color = LiveEmerald,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            StorageLegendDot(
+                                label = "Previews",
+                                bytes = storageStats.previewsBytes,
+                                color = EditedAmber,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StorageLegendDot(
+                                label = "Folders",
+                                bytes = storageStats.safMediaBytes,
+                                color = MediaViolet,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -594,11 +624,14 @@ fun VaultSettingsScreen(
 
 @Composable
 private fun StorageBreakdownBar(stats: VaultStorageStats) {
-    val total = stats.totalBytes.coerceAtLeast(1L).toFloat()
-    val dbWeight = (stats.databaseBytes / total).coerceAtLeast(0.02f)
-    val avWeight = (stats.avatarsBytes / total).coerceAtLeast(0.01f)
-    val pvWeight = (stats.previewsBytes / total).coerceAtLeast(0.01f)
-    val safWeight = (stats.safMediaBytes / total).coerceAtLeast(0.01f)
+    val nonZeroSegments = listOf(
+        stats.databaseBytes to OneUiBlue,
+        stats.avatarsBytes to LiveEmerald,
+        stats.previewsBytes to EditedAmber,
+        stats.safMediaBytes to MediaViolet
+    ).filter { it.first > 0L }
+
+    val total = nonZeroSegments.sumOf { it.first }.coerceAtLeast(1L).toFloat()
 
     Row(
         modifier = Modifier
@@ -608,24 +641,37 @@ private fun StorageBreakdownBar(stats: VaultStorageStats) {
             .background(OneUiCardElevated),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        if (stats.totalBytes == 0L) {
+        if (nonZeroSegments.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(OneUiCardElevated)
             )
         } else {
-            Box(modifier = Modifier.weight(dbWeight).fillMaxSize().background(OneUiBlue))
-            Box(modifier = Modifier.weight(avWeight).fillMaxSize().background(LiveEmerald))
-            Box(modifier = Modifier.weight(pvWeight).fillMaxSize().background(EditedAmber))
-            Box(modifier = Modifier.weight(safWeight).fillMaxSize().background(MediaViolet))
+            nonZeroSegments.forEach { (bytes, color) ->
+                val weight = (bytes / total).coerceAtLeast(0.02f)
+                Box(
+                    modifier = Modifier
+                        .weight(weight)
+                        .fillMaxSize()
+                        .background(color)
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StorageLegendDot(label: String, bytes: Long, color: Color) {
-    Column(horizontalAlignment = Alignment.Start) {
+private fun StorageLegendDot(
+    label: String,
+    bytes: Long,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.Start
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier

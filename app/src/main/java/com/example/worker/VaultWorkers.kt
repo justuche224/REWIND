@@ -10,6 +10,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.EchoVaultApp
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 class HistoryCleanupWorker(
@@ -18,10 +19,14 @@ class HistoryCleanupWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as? EchoVaultApp ?: return Result.failure()
-        return runCatching {
+        return try {
             app.repository.runCleanupNow()
             Result.success()
-        }.getOrElse { Result.retry() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            Result.retry()
+        }
     }
 }
 
@@ -31,10 +36,14 @@ class SafMediaSyncWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as? EchoVaultApp ?: return Result.failure()
-        return runCatching {
+        return try {
             app.safSyncEngine.syncAllEnabledFolders()
             Result.success()
-        }.getOrElse { Result.retry() }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            Result.retry()
+        }
     }
 }
 
