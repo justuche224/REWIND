@@ -564,7 +564,8 @@ fun EchoVaultRoot(
             modifier = Modifier.fillMaxSize(),
             containerColor = AmoledBlack,
             contentWindowInsets = WindowInsets.safeDrawing,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            // One host at a time, so TalkBack reads each message once: the overlay hosts its own.
+            snackbarHost = { if (setupOverlay.resolve(setupItems) == null) SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showTopLevelNav && !useRail) {
                     NavigationBar(

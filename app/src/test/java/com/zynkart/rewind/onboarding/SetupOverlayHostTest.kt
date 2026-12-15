@@ -25,6 +25,12 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
 import com.zynkart.rewind.ui.theme.RewindTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.hasText
+import kotlinx.coroutines.launch
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,10 +55,11 @@ class SetupOverlayHostTest {
     private var recoveredHandled = 0
     private lateinit var overlay: SetupOverlayState
 
+    private val snackbar = SnackbarHostState()
+
     @Composable
     private fun Root() {
         overlay = rememberSetupOverlayState()
-        val snackbar = remember { SnackbarHostState() }
         RewindTheme {
             Box {
                 SetupOverlayHost(
@@ -127,4 +134,25 @@ class SetupOverlayHostTest {
         assertEquals(1, recoveredHandled)
         composeRule.onNodeWithText("Back up WhatsApp photos and videos").assertDoesNotExist()
     }
+
+    @Config(qualifiers = "w640dp-h360dp")
+    @Test fun snackbarInLandscapeCoversNeitherTheStepNorItsButtons() {
+        items = listOf(media)
+        composeRule.setContent { Root() }
+        openMedia()
+        composeRule.runOnIdle { scope().launch { snackbar.showSnackbar("Connected WhatsApp") } }
+        val message = composeRule.onNodeWithText("Connected WhatsApp").fetchSemanticsNode().boundsInRoot
+        val stepTexts = composeRule.onAllNodes(hasText("", substring = true), useUnmergedTree = true)
+            .fetchSemanticsNodes()
+            .filter { node -> node.config.getOrNull(SemanticsProperties.Text)?.none { "Connected WhatsApp" in it.text } != false }
+        assertTrue(stepTexts.isNotEmpty())
+        for (node in stepTexts) {
+            val visible = node.boundsInRoot
+            if (visible.height <= 0f) continue
+            val text = node.config.getOrNull(SemanticsProperties.Text)?.joinToString()
+            assertFalse("snackbar covers \"$text\"", message.overlaps(visible))
+        }
+    }
+
+    private fun scope() = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
 }
