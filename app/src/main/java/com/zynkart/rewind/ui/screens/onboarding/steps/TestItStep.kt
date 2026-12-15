@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LoadingIndicator
@@ -26,9 +28,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.zynkart.rewind.R
 import com.zynkart.rewind.service.awaitTestPing
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
@@ -92,15 +95,15 @@ fun TestItStep(
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
     Surface(modifier = Modifier.fillMaxSize(), color = colors.background) {
-        Column(
-            Modifier
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
+        // Same chrome as GuidedSystemStep: top-aligned, scrolling content above pinned actions.
+        Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing)) {
             Column(
-                Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text("Test it", color = colors.primary, style = typography.labelMedium)
                 when (phase) {
@@ -113,7 +116,7 @@ fun TestItStep(
                         )
                         if (permissionNeeded) {
                             Text(
-                                "So Rewind can send you a test and quiet alerts.",
+                                stringResource(R.string.test_permission_rationale),
                                 color = colors.onSurfaceVariant,
                                 style = typography.bodyMedium,
                             )
@@ -160,7 +163,7 @@ fun TestItStep(
                 }
             }
             if (phase != TestPhase.WAITING) {
-                Column {
+                Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
                     Button(
                         onClick = {
                             when (phase) {
