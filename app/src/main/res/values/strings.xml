@@ -10,4 +10,8 @@
     <string name="search_chats_hint">Search messages, people, or groups</string>
     <string name="settings_replay_onboarding_title">Setup Guide &amp; Walkthrough</string>
     <string name="settings_replay_onboarding_subtitle">Walk through setup again: access, a live test, your apps, media backup, and battery</string>
+    <string name="media_no_picker">This phone can\'t open the folder picker</string>
+    <string name="media_connected_only">Connected %1$s only</string>
+    <string name="media_pick_parent_hint">To back up everything, choose the %1$s folder instead.</string>
+    <string name="media_pick_parent_action">Choose the %1$s folder</string>
 </resources>

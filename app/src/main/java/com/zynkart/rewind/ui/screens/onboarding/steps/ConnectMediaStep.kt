@@ -19,6 +19,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,14 +29,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import coil.compose.AsyncImage
+import com.zynkart.rewind.R
 import com.zynkart.rewind.data.local.WatchedFolderEntity
 import com.zynkart.rewind.ui.components.PopularFolderPreset
+import com.zynkart.rewind.ui.components.SafFolderPathHelper
 import com.zynkart.rewind.ui.components.SocialMediaFolderCatalog
 import com.zynkart.rewind.ui.screens.onboarding.flow.Coverage
 import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
 import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectionVerifier
 import com.zynkart.rewind.ui.screens.onboarding.flow.MediaProbeResult
+import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.guided.FolderPickerPreview
 import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedPhase
 import com.zynkart.rewind.ui.screens.onboarding.guided.GuidedSystemStep
@@ -43,11 +50,13 @@ import kotlinx.coroutines.launch
 fun ConnectMediaStep(
     appKey: String,
     watchedFolders: List<WatchedFolderEntity>,
-    pickFolderForStep: (PopularFolderPreset, onResult: (Uri?) -> Unit) -> Unit,
+    pickFolderForStep: (PopularFolderPreset, onResult: (Uri?) -> Unit) -> Boolean,
     connectFolder: suspend (PopularFolderPreset, Uri) -> MediaConnectResult,
     probeFolder: suspend (Uri) -> MediaProbeResult,
     onContinue: () -> Unit,
     onDoThisLater: () -> Unit,
+    recoveredFolderPick: RecoveredFolderPick? = null,
+    onRecoveredFolderPickHandled: () -> Unit = {},
 ) {
     val group = SocialMediaFolderCatalog.POPULAR_APPS.firstOrNull { it.appKey == appKey }
     if (group == null) {
@@ -57,31 +66,80 @@ fun ConnectMediaStep(
     }
     val preset = group.primaryPreset
     val breadcrumb = preset.displayBreadcrumb()
+    val parentFolderName = preset.preferredRelativePath().substringAfterLast('/')
     val scope = rememberCoroutineScope()
+    val noPickerTitle = stringResource(R.string.media_no_picker)
 
-    var phase by remember { mutableStateOf(GuidedPhase.PREVIEW) }
-    var failureTitle by remember { mutableStateOf("") }
+    // Saveable so a rotation or process death while the picker is open keeps the step's result.
+    var phase by rememberSaveable(stateSaver = RestorablePhaseSaver) { mutableStateOf(GuidedPhase.PREVIEW) }
+    var failureTitle by rememberSaveable { mutableStateOf("") }
+    var connectedUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var coverage by rememberSaveable { mutableStateOf<Coverage?>(null) }
     var probe by remember { mutableStateOf<MediaProbeResult?>(null) }
     // Inline result line per sub-preset id, kept after connecting so the row doesn't vanish.
     val subResults = remember { mutableStateMapOf<String, String>() }
 
-    val startPick = {
-        pickFolderForStep(preset) { uri ->
+    suspend fun showPrimaryResult(result: MediaConnectResult, uri: Uri) {
+        when (result) {
+            is MediaConnectResult.Connected -> {
+                probe = probeFolder(uri)
+                connectedUri = uri.toString()
+                coverage = result.coverage
+                phase = GuidedPhase.SUCCESS
+            }
+            is MediaConnectResult.WrongFolder -> {
+                failureTitle = wrongFolderText(result)
+                phase = GuidedPhase.FAILED
+            }
+        }
+    }
+
+    val startPick: () -> Unit = {
+        val opened = pickFolderForStep(preset) { uri ->
             if (uri != null) {
                 phase = GuidedPhase.CHECKING
-                scope.launch {
-                    when (val result = connectFolder(preset, uri)) {
-                        is MediaConnectResult.Connected -> {
-                            probe = probeFolder(uri)
-                            phase = GuidedPhase.SUCCESS
-                        }
-                        is MediaConnectResult.WrongFolder -> {
-                            failureTitle = "That's ${result.pickedLabel} — we need ${result.expectedBreadcrumb}"
-                            phase = GuidedPhase.FAILED
-                        }
-                    }
-                }
+                scope.launch { showPrimaryResult(connectFolder(preset, uri), uri) }
             }
+        }
+        if (!opened) {
+            failureTitle = noPickerTitle
+            phase = GuidedPhase.FAILED
+        }
+    }
+
+    // A pick that finished while the activity was being recreated, already verified by the host.
+    val latestHandled by rememberUpdatedState(onRecoveredFolderPickHandled)
+    LaunchedEffect(recoveredFolderPick) {
+        val recovered = recoveredFolderPick ?: return@LaunchedEffect
+        val result = recovered.result
+        when {
+            recovered.presetId == preset.id -> {
+                if (result == null) {
+                    phase = GuidedPhase.CHECKING
+                    return@LaunchedEffect
+                }
+                showPrimaryResult(result, recovered.uri)
+                latestHandled()
+            }
+            group.subPresets.any { it.id == recovered.presetId } && result != null -> {
+                subResults[recovered.presetId] = subResultText(result)
+                latestHandled()
+            }
+        }
+    }
+
+    // Already connected (replay, or a folder added elsewhere): nothing to ask.
+    val existingFolder = watchedFolders.firstOrNull { folder ->
+        folder.isEnabled && MediaConnectionVerifier.evaluate(preset, folder.treeUri) is MediaConnectResult.Connected
+    }
+    val shownPhase = if (phase == GuidedPhase.PREVIEW && existingFolder != null) GuidedPhase.SUCCESS else phase
+    val shownUri = connectedUri ?: existingFolder?.treeUri
+    val shownCoverage = coverage ?: existingFolder?.let {
+        (MediaConnectionVerifier.evaluate(preset, it.treeUri) as? MediaConnectResult.Connected)?.coverage
+    }
+    LaunchedEffect(shownPhase, shownUri) {
+        if (shownPhase == GuidedPhase.SUCCESS && probe == null && shownUri != null) {
+            probe = probeFolder(Uri.parse(shownUri))
         }
     }
 
@@ -91,11 +149,17 @@ fun ConnectMediaStep(
         .filter { sub ->
             sub.id in subResults ||
                 coveredByWatched.none { folder ->
-                    val coverage = (MediaConnectionVerifier.evaluate(sub, folder.treeUri) as? MediaConnectResult.Connected)
+                    val subCoverage = (MediaConnectionVerifier.evaluate(sub, folder.treeUri) as? MediaConnectResult.Connected)
                         ?.coverage
-                    coverage == Coverage.EXACT || coverage == Coverage.PARENT
+                    subCoverage == Coverage.EXACT || subCoverage == Coverage.PARENT
                 }
         }
+
+    val connectedLabel = if (shownCoverage == Coverage.SUBFOLDER) {
+        stringResource(R.string.media_connected_only, folderLabel(shownUri))
+    } else {
+        "Connected"
+    }
 
     GuidedSystemStep(
         stepLabel = "Back up media",
@@ -105,51 +169,77 @@ fun ConnectMediaStep(
         preview = { FolderPickerPreview(breadcrumb) },
         primaryLabel = "Choose folder",
         secondaryLabel = "Do this later",
-        phase = phase,
+        phase = shownPhase,
         successContent = {
-            SuccessProof(probe)
+            SuccessProof(probe, connectedLabel)
+            if (shownCoverage == Coverage.SUBFOLDER) {
+                Text(
+                    stringResource(R.string.media_pick_parent_hint, parentFolderName),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(onClick = startPick) {
+                    Text(stringResource(R.string.media_pick_parent_action, parentFolderName))
+                }
+            }
             pendingSubPresets.forEach { sub ->
                 SubPresetRow(
                     title = sub.title,
                     result = subResults[sub.id],
                     onClick = {
-                        pickFolderForStep(sub) { uri ->
+                        val opened = pickFolderForStep(sub) { uri ->
                             if (uri != null) {
-                                scope.launch {
-                                    subResults[sub.id] = when (val r = connectFolder(sub, uri)) {
-                                        is MediaConnectResult.Connected -> "Connected"
-                                        is MediaConnectResult.WrongFolder ->
-                                            "That's ${r.pickedLabel} — we need ${r.expectedBreadcrumb}"
-                                    }
-                                }
+                                scope.launch { subResults[sub.id] = subResultText(connectFolder(sub, uri)) }
                             }
                         }
+                        if (!opened) subResults[sub.id] = noPickerTitle
                     },
                 )
             }
         },
         failureTitle = failureTitle,
-        onPrimary = { startPick() },
+        onPrimary = startPick,
         onSecondary = onDoThisLater,
         onContinue = onContinue,
     )
 }
 
+/** A check interrupted by recreation can't resume, so it comes back as Preview. */
+private val RestorablePhaseSaver = Saver<GuidedPhase, String>(
+    save = { (if (it == GuidedPhase.CHECKING) GuidedPhase.PREVIEW else it).name },
+    restore = { GuidedPhase.valueOf(it) },
+)
+
+private fun wrongFolderText(result: MediaConnectResult.WrongFolder) =
+    "That's ${result.pickedLabel} — we need ${result.expectedBreadcrumb}"
+
+private fun subResultText(result: MediaConnectResult) = when (result) {
+    is MediaConnectResult.Connected -> "Connected"
+    is MediaConnectResult.WrongFolder -> wrongFolderText(result)
+}
+
+private fun folderLabel(treeUri: String?): String =
+    treeUri?.let { SafFolderPathHelper.extractRelativePath(it) }
+        ?.substringAfterLast('/')
+        ?.takeIf { it.isNotBlank() }
+        ?: "that folder"
+
 @Composable
-private fun SuccessProof(probe: MediaProbeResult?) {
+private fun SuccessProof(probe: MediaProbeResult?, connectedLabel: String) {
     val colors = MaterialTheme.colorScheme
     val centered = Modifier.fillMaxWidth()
     val count = probe?.takeUnless { it.readFailed }
     when {
-        count == null -> Text("Connected", textAlign = TextAlign.Center, modifier = centered)
+        count == null -> Text(connectedLabel, textAlign = TextAlign.Center, modifier = centered)
         count.mediaCount == 0 -> Text(
-            "Connected. New photos will show up here as they arrive.",
+            "$connectedLabel. New photos will show up here as they arrive.",
             color = colors.onSurfaceVariant,
             textAlign = TextAlign.Center,
             modifier = centered,
         )
         else -> {
-            Text("Connected", textAlign = TextAlign.Center, modifier = centered)
+            Text(connectedLabel, textAlign = TextAlign.Center, modifier = centered)
             val plus = if (count.countIsCapped) "+" else ""
             Text(
                 "Found ${count.mediaCount}$plus photos and videos",

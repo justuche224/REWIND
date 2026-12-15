@@ -6,7 +6,11 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import com.zynkart.rewind.data.local.WatchedFolderEntity
 import com.zynkart.rewind.ui.components.PopularFolderPreset
+import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.components.SocialMediaFolderCatalog
 import com.zynkart.rewind.ui.screens.onboarding.flow.Coverage
 import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
@@ -37,26 +41,37 @@ class ConnectMediaStepTest {
     private var continued = 0
     private var later = 0
 
-    private fun show() {
-        composeRule.setContent {
-            RewindTheme {
-                ConnectMediaStep(
-                    appKey = "whatsapp",
-                    watchedFolders = emptyList(),
-                    pickFolderForStep = { _: PopularFolderPreset, onResult: (Uri?) -> Unit ->
-                        picks++
-                        onResult(pickedResult)
-                    },
-                    connectFolder = { preset, _ ->
-                        connected += preset.id
-                        connectResult
-                    },
-                    probeFolder = { probeResult },
-                    onContinue = { continued++ },
-                    onDoThisLater = { later++ },
-                )
-            }
+    private var pickerAvailable = true
+    private var recovered: RecoveredFolderPick? = null
+    private var recoveredHandled = 0
+    private var probes = 0
+
+    @Composable
+    private fun Step(watchedFolders: List<WatchedFolderEntity> = emptyList()) {
+        RewindTheme {
+            ConnectMediaStep(
+                appKey = "whatsapp",
+                watchedFolders = watchedFolders,
+                pickFolderForStep = { _: PopularFolderPreset, onResult: (Uri?) -> Unit ->
+                    picks++
+                    if (pickerAvailable) onResult(pickedResult)
+                    pickerAvailable
+                },
+                connectFolder = { preset, _ ->
+                    connected += preset.id
+                    connectResult
+                },
+                probeFolder = { probes++; probeResult },
+                onContinue = { continued++ },
+                onDoThisLater = { later++ },
+                recoveredFolderPick = recovered,
+                onRecoveredFolderPickHandled = { recoveredHandled++ },
+            )
         }
+    }
+
+    private fun show(watchedFolders: List<WatchedFolderEntity> = emptyList()) {
+        composeRule.setContent { Step(watchedFolders) }
     }
 
     @Test fun wrongFolderShowsTryAgainAndAddsNothing() {
@@ -114,6 +129,66 @@ class ConnectMediaStepTest {
         assertEquals(0, picks)
     }
 
+    @Test fun pickResultArrivingAfterRecreationShowsProof() {
+        recovered = RecoveredFolderPick(group.primaryPreset.id, picked, MediaConnectResult.Connected(Coverage.EXACT))
+        show()
+        composeRule.onNodeWithText("It worked").assertIsDisplayed()
+        composeRule.onNodeWithText("Found 12 photos and videos").assertIsDisplayed()
+        assertEquals(1, recoveredHandled)
+        assertTrue(connected.isEmpty())
+    }
+
+    @Test fun wrongPickArrivingAfterRecreationShowsWhy() {
+        recovered = RecoveredFolderPick(
+            group.primaryPreset.id,
+            picked,
+            MediaConnectResult.WrongFolder("Download", group.primaryPreset.displayBreadcrumb()),
+        )
+        show()
+        composeRule.onNodeWithText("That's Download — we need ${group.primaryPreset.displayBreadcrumb()}")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").assertIsDisplayed()
+    }
+
+    @Test fun successSurvivesRecreation() {
+        val restorer = StateRestorationTester(composeRule)
+        restorer.setContent { Step() }
+        composeRule.onNodeWithText("Choose folder").performClick()
+        composeRule.onNodeWithText("Found 12 photos and videos").assertIsDisplayed()
+        restorer.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithText("It worked").assertIsDisplayed()
+        composeRule.onNodeWithText("Found 12 photos and videos").assertIsDisplayed()
+        assertEquals(1, picks)
+    }
+
+    @Test fun missingFolderPickerShowsFailure() {
+        pickerAvailable = false
+        show()
+        composeRule.onNodeWithText("Choose folder").performClick()
+        composeRule.onNodeWithText("This phone can't open the folder picker").assertIsDisplayed()
+        composeRule.onNodeWithText("Try again").assertIsDisplayed()
+    }
+
+    @Test fun alreadyConnectedFolderOpensInSuccess() {
+        show(watchedFolders = listOf(WatchedFolderEntity(tree("Android/media/com.whatsapp/WhatsApp/Media"), "Media")))
+        composeRule.onNodeWithText("It worked").assertIsDisplayed()
+        composeRule.onNodeWithText("Found 12 photos and videos").assertIsDisplayed()
+        composeRule.onNodeWithText("Continue").performClick()
+        assertEquals(1, continued)
+        assertEquals(0, picks)
+    }
+
+    @Test fun subfolderPickSaysWhatIsCoveredAndNudgesToParent() {
+        pickedResult = Uri.parse(tree("Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images"))
+        connectResult = MediaConnectResult.Connected(Coverage.SUBFOLDER)
+        show()
+        composeRule.onNodeWithText("Choose folder").performClick()
+        composeRule.onNodeWithText("Connected WhatsApp Images only").assertIsDisplayed()
+        composeRule.onNodeWithText("To back up everything, choose the Media folder instead.").assertIsDisplayed()
+        composeRule.onNodeWithText("Choose the Media folder").performClick()
+        assertEquals(2, picks)
+    }
+
     @Test fun uncoveredSubPresetRowRunsItsOwnPick() {
         val sub = group.subPresets.first { it.id != group.primaryPreset.id }
         show()
@@ -121,4 +196,8 @@ class ConnectMediaStepTest {
         composeRule.onNodeWithText("Also back up ${sub.title}").performClick()
         assertEquals(listOf(group.primaryPreset.id, sub.id), connected)
     }
+
+    private fun tree(path: String) =
+        "content://com.android.externalstorage.documents/tree/primary%3A" +
+            path.replace("/", "%2F").replace(" ", "%20")
 }

@@ -39,6 +39,7 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
 import com.zynkart.rewind.ui.screens.onboarding.flow.MediaProbeResult
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingFlow
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
+import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
 import com.zynkart.rewind.ui.screens.onboarding.guided.isReduceMotionEnabled
 import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
@@ -68,11 +69,16 @@ class OnboardingActions(
     val enableApps: (Collection<String>) -> Unit = {},
     val refreshApps: () -> Unit = {},
     val pickFolderAtPreset: (PopularFolderPreset) -> Unit = {},
-    val pickFolderForStep: (PopularFolderPreset, onResult: (Uri?) -> Unit) -> Unit = { _, onResult -> onResult(null) },
+    /** Returns false when no folder picker could be opened. */
+    val pickFolderForStep: (PopularFolderPreset, onResult: (Uri?) -> Unit) -> Boolean =
+        { _, onResult -> onResult(null); true },
     val connectFolder: suspend (PopularFolderPreset, Uri) -> MediaConnectResult =
         { _, _ -> MediaConnectResult.WrongFolder("that folder", "") },
     val probeFolder: suspend (Uri) -> MediaProbeResult =
         { MediaProbeResult(mediaCount = 0, latestMediaUri = null, countIsCapped = false, readFailed = true) },
+    /** A guided folder pick whose step callback was lost to activity recreation. */
+    val recoveredFolderPick: RecoveredFolderPick? = null,
+    val onRecoveredFolderPickHandled: () -> Unit = {},
     val saveStep: (OnboardingStep) -> Unit = {},
     val isAccessGranted: () -> Boolean = { false },
     val isBatteryUnrestricted: () -> Boolean = { false },
@@ -206,6 +212,8 @@ private fun OnboardingHostContent(
                     probeFolder = actions.probeFolder,
                     onContinue = goNext,
                     onDoThisLater = goNext,
+                    recoveredFolderPick = actions.recoveredFolderPick,
+                    onRecoveredFolderPickHandled = actions.onRecoveredFolderPickHandled,
                 )
                 OnboardingStep.KeepRunning -> KeepRunningStep(
                     isBatteryUnrestricted = {
