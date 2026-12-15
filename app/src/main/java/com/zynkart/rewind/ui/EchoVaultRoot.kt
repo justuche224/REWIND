@@ -98,7 +98,9 @@ import com.zynkart.rewind.ui.screens.ChatsScreen
 import com.zynkart.rewind.ui.screens.MediaVaultScreen
 import com.zynkart.rewind.ui.screens.ThreadDetailScreen
 import com.zynkart.rewind.ui.screens.VaultSettingsScreen
-import com.zynkart.rewind.ui.screens.onboarding.OnboardingScreen
+import com.zynkart.rewind.ui.screens.onboarding.OnboardingActions
+import com.zynkart.rewind.ui.screens.onboarding.OnboardingHost
+import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
 import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
 import com.zynkart.rewind.ui.theme.AmoledBlack
 import com.zynkart.rewind.ui.theme.OneUiBlue
@@ -394,37 +396,38 @@ fun EchoVaultRoot(
                 )
             }
         ) { _ ->
-            OnboardingScreen(
+            OnboardingHost(
                 isReplay = isReplayingOnboarding && settings.hasCompletedOnboarding,
-                hasNotificationAccess = hasNotificationAccess,
-                isListenerConnected = isListenerConnected,
-                isBatteryUnrestricted = isBatteryUnrestricted,
-                quietAlertsEnabled = settings.alertOnDeleteOrEdit,
-                hasPostNotificationPermission = hasPostNotificationPermission,
-                monitoredApps = monitoredApps,
-                isMonitoredAppsLoading = isMonitoredAppsLoading,
-                watchedFolders = watchedFolders,
-                onOpenNotificationSettings = openNotificationSettings,
-                onOpenBatterySettings = openBatterySettings,
-                onToggleQuietAlerts = toggleQuietAlerts,
-                onToggleApp = viewModel::setAppMonitored,
-                onEnableAllMessagingApps = { pkgs ->
-                    viewModel.setAppsMonitored(pkgs, true)
-                    viewModel.showMessage("Enabled ${pkgs.size} messaging app(s)")
-                },
-                onRefreshApps = viewModel::refreshInstalledApps,
-                onEnableFolderPreset = pickSafFolderAtPreset,
-                onToggleWatchedFolder = viewModel::toggleWatchedFolder,
-                onChooseCustomFolder = pickSafFolder,
-                onFinish = {
-                    val wasFirstRun = !settings.hasCompletedOnboarding
-                    if (wasFirstRun) {
+                savedStepId = settings.onboardingStepId,
+                state = OnboardingUiState(
+                    hasNotificationAccess = hasNotificationAccess,
+                    isListenerConnected = isListenerConnected,
+                    isBatteryUnrestricted = isBatteryUnrestricted,
+                    hasPostNotificationPermission = hasPostNotificationPermission,
+                    monitoredApps = monitoredApps,
+                    isMonitoredAppsLoading = isMonitoredAppsLoading,
+                    watchedFolders = watchedFolders,
+                    dismissedSetupItemIds = settings.dismissedSetupItemIds,
+                ),
+                actions = OnboardingActions(
+                    openAccess = openNotificationSettings,
+                    openBattery = openBatterySettings,
+                    requestPostNotifications = { toggleQuietAlerts(true) },
+                    toggleApp = viewModel::setAppMonitored,
+                    enableApps = { pkgs ->
+                        viewModel.setAppsMonitored(pkgs, true)
+                        viewModel.showMessage("Enabled ${pkgs.size} messaging app(s)")
+                    },
+                    refreshApps = viewModel::refreshInstalledApps,
+                    pickFolderAtPreset = pickSafFolderAtPreset,
+                    saveStep = viewModel::saveOnboardingStep,
+                ),
+                onExitApp = { (context as? Activity)?.finish() },
+                onFinished = {
+                    if (!settings.hasCompletedOnboarding) {
                         viewModel.completeOnboarding()
                     }
                     isReplayingOnboarding = false
-                    if (wasFirstRun) {
-                        viewModel.showMessage("You're all set — Rewind is ready")
-                    }
                 }
             )
         }

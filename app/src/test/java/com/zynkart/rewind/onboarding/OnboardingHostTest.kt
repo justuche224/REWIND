@@ -1,0 +1,104 @@
+package com.zynkart.rewind.onboarding
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.zynkart.rewind.ui.screens.onboarding.OnboardingActions
+import com.zynkart.rewind.ui.screens.onboarding.OnboardingHost
+import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
+import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
+import com.zynkart.rewind.ui.theme.RewindTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = android.app.Application::class)
+class OnboardingHostTest {
+    @get:Rule val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private var exited = false
+    private var finished = false
+    private val saved = mutableListOf<String>()
+
+    private fun show(
+        isReplay: Boolean = false,
+        savedStepId: String? = null,
+        state: OnboardingUiState = OnboardingUiState(),
+    ) {
+        composeRule.setContent {
+            RewindTheme {
+                OnboardingHost(
+                    isReplay = isReplay,
+                    savedStepId = savedStepId,
+                    state = state,
+                    actions = OnboardingActions(saveStep = { saved += it.id }),
+                    onExitApp = { exited = true },
+                    onFinished = { finished = true },
+                )
+            }
+        }
+    }
+
+    private fun pressBack() {
+        composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+    }
+
+    @Test fun firstRunBackOnWelcomeExitsApp() {
+        show()
+        composeRule.onNodeWithText("Never miss what they unsent.").assertIsDisplayed()
+        pressBack()
+        assertTrue(exited)
+        assertTrue(!finished)
+    }
+
+    @Test fun replayBackOnWelcomeFinishes() {
+        show(isReplay = true)
+        pressBack()
+        assertTrue(finished)
+        assertTrue(!exited)
+    }
+
+    @Test fun resumesSavedStep() {
+        show(savedStepId = "apps")
+        composeRule.onNodeWithText("Which chats should Rewind save?").assertIsDisplayed()
+    }
+
+    @Test fun getStartedAdvancesAndPersistsStep() {
+        show()
+        composeRule.onNodeWithText("Get started").performClick()
+        composeRule.onNodeWithText("Turn on access").assertIsDisplayed()
+        assertEquals(listOf(OnboardingStep.Welcome.id, OnboardingStep.Access.id), saved)
+    }
+
+    @Test fun backFromLaterStepGoesToPreviousStep() {
+        show(savedStepId = "access")
+        pressBack()
+        composeRule.onNodeWithText("Never miss what they unsent.").assertIsDisplayed()
+        assertTrue(!exited)
+    }
+
+    @Test fun doneWithAccessOffShowsPausedLine() {
+        show(savedStepId = "done", state = OnboardingUiState(hasNotificationAccess = false))
+        composeRule.onNodeWithText("Almost there").assertIsDisplayed()
+        composeRule.onNodeWithText("Rewind is paused until you turn on access.").assertIsDisplayed()
+        composeRule.onNodeWithText("Turn on access").assertIsDisplayed()
+    }
+
+    @Test fun doneWhenAllSetFinishes() {
+        show(
+            savedStepId = "done",
+            state = OnboardingUiState(hasNotificationAccess = true, isBatteryUnrestricted = true),
+        )
+        composeRule.onNodeWithText("You're all set").assertIsDisplayed()
+        composeRule.onNodeWithText("Start using Rewind").performClick()
+        assertTrue(finished)
+    }
+}
