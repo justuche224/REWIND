@@ -665,8 +665,6 @@ fun EchoVaultRoot(
                                         uiState = chatsState,
                                         hasNotificationAccess = hasNotificationAccess,
                                         isListenerConnected = isListenerConnected,
-                                        isBatteryUnrestricted = isBatteryUnrestricted,
-                                        watchedFolderCount = watchedFolders.size,
                                         setupItems = setupItems,
                                         selectedConversationId = selectedTabletConversationId,
                                         onSearchChange = viewModel::updateChatSearch,
@@ -680,9 +678,6 @@ fun EchoVaultRoot(
                                         onBatchPin = viewModel::setConversationsPinned,
                                         onBatchIgnore = viewModel::ignoreConversations,
                                         onBatchDelete = viewModel::deleteConversations,
-                                        onOpenNotificationSettings = openNotificationSettings,
-                                        onOpenMediaFolderGuide = { showMediaFolderGuide = true },
-                                        onOpenBatterySettings = openBatterySettings,
                                         onOpenAppsTab = { navigateTopLevel(Routes.APPS) },
                                         onStatusPillClick = {
                                             if (!hasNotificationAccess) openNotificationSettings()
@@ -755,8 +750,6 @@ fun EchoVaultRoot(
                                     uiState = chatsState,
                                     hasNotificationAccess = hasNotificationAccess,
                                     isListenerConnected = isListenerConnected,
-                                    isBatteryUnrestricted = isBatteryUnrestricted,
-                                    watchedFolderCount = watchedFolders.size,
                                     setupItems = setupItems,
                                     onSearchChange = viewModel::updateChatSearch,
                                     onSelectFilter = viewModel::selectChatFilter,
@@ -769,9 +762,6 @@ fun EchoVaultRoot(
                                     onBatchPin = viewModel::setConversationsPinned,
                                     onBatchIgnore = viewModel::ignoreConversations,
                                     onBatchDelete = viewModel::deleteConversations,
-                                    onOpenNotificationSettings = openNotificationSettings,
-                                    onOpenMediaFolderGuide = { showMediaFolderGuide = true },
-                                    onOpenBatterySettings = openBatterySettings,
                                     onOpenAppsTab = { navigateTopLevel(Routes.APPS) },
                                     onStatusPillClick = {
                                         if (!hasNotificationAccess) openNotificationSettings()

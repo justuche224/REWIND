@@ -26,26 +26,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Apps
-import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.MarkChatUnread
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,13 +50,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -90,7 +81,6 @@ import com.zynkart.rewind.ui.theme.DeletedCoral
 import com.zynkart.rewind.ui.theme.EditedAmber
 import com.zynkart.rewind.ui.theme.LiveContainer
 import com.zynkart.rewind.ui.theme.LiveEmerald
-import com.zynkart.rewind.ui.theme.MediaViolet
 import com.zynkart.rewind.ui.theme.OneUiBlue
 import com.zynkart.rewind.ui.theme.OneUiBlueContainer
 import com.zynkart.rewind.ui.theme.OneUiCard
@@ -106,8 +96,6 @@ fun ChatsScreen(
     uiState: ChatsUiState,
     hasNotificationAccess: Boolean,
     isListenerConnected: Boolean,
-    isBatteryUnrestricted: Boolean,
-    watchedFolderCount: Int,
     setupItems: List<SetupItem>,
     selectedConversationId: Long? = null,
     onSearchChange: (String) -> Unit,
@@ -119,9 +107,6 @@ fun ChatsScreen(
     onBatchPin: (Set<Long>, Boolean) -> Unit,
     onBatchIgnore: (List<ConversationEntity>) -> Unit,
     onBatchDelete: (Set<Long>) -> Unit,
-    onOpenNotificationSettings: () -> Unit,
-    onOpenMediaFolderGuide: () -> Unit,
-    onOpenBatterySettings: () -> Unit,
     onOpenAppsTab: () -> Unit,
     onStatusPillClick: () -> Unit,
     onOpenSetupItem: (SetupItem) -> Unit,
@@ -272,70 +257,20 @@ fun ChatsScreen(
         if (uiState.isLoading) {
             // Keep clean AMOLED canvas while initial archive query resolves
         } else if (!hasAnyArchiveData) {
-            item(key = "first_run_hero") {
-                FirstRunHeroCard(
-                    hasNotificationAccess = hasNotificationAccess,
-                    onOpenNotificationSettings = onOpenNotificationSettings,
-                    onOpenAppsTab = onOpenAppsTab
-                )
+            item(key = "finish_setup") {
+                if (setupItems.isNotEmpty()) {
+                    FinishSetupCard(
+                        items = setupItems,
+                        onOpen = onOpenSetupItem,
+                        onDismiss = onDismissSetupItem,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                }
             }
-
-            item(key = "first_run_optional_label") {
-                SectionLabel("Recommended & Optional")
-            }
-
-            item(key = "first_run_optional_card") {
-                OneUiGroupCard {
-                    SetupOptionRow(
-                        icon = Icons.Rounded.BatteryChargingFull,
-                        iconTint = LiveEmerald,
-                        title = "Keep running in background",
-                        subtitle = if (isBatteryUnrestricted) {
-                            "Unrestricted battery is enabled"
-                        } else {
-                            "Stop Android from pausing Rewind while your screen is off"
-                        },
-                        isDone = isBatteryUnrestricted,
-                        actionLabel = if (isBatteryUnrestricted) "Done" else "Set up",
-                        tag = "setup_battery_button",
-                        onClick = onOpenBatterySettings
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = OneUiDivider
-                    )
-
-                    SetupOptionRow(
-                        icon = Icons.Rounded.FolderCopy,
-                        iconTint = MediaViolet,
-                        title = "Auto-save chat media",
-                        subtitle = if (watchedFolderCount > 0) {
-                            "$watchedFolderCount folder(s) connected — tap to manage"
-                        } else {
-                            "Back up full photos, videos & voice notes before senders delete them"
-                        },
-                        isDone = watchedFolderCount > 0,
-                        actionLabel = if (watchedFolderCount > 0) "Manage" else "Guide",
-                        tag = "setup_media_folder_button",
-                        onClick = onOpenMediaFolderGuide
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = OneUiDivider
-                    )
-
-                    SetupOptionRow(
-                        icon = Icons.Rounded.Apps,
-                        iconTint = OneUiBlue,
-                        title = "Choose monitored apps",
-                        subtitle = "WhatsApp, Telegram, Signal, Messenger & any other app",
-                        isDone = false,
-                        actionLabel = "Pick apps",
-                        tag = "setup_choose_apps_button",
-                        onClick = onOpenAppsTab
-                    )
+            // With access off the card above says what to do; only a working archive gets the calm state.
+            if (hasNotificationAccess) {
+                item(key = "archive_ready") {
+                    ArchiveReadyCard(onOpenAppsTab = onOpenAppsTab)
                 }
             }
         } else {
@@ -648,167 +583,6 @@ fun ChatsScreen(
 }
 
 @Composable
-private fun FirstRunHeroCard(
-    hasNotificationAccess: Boolean,
-    onOpenNotificationSettings: () -> Unit,
-    onOpenAppsTab: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 8.dp),
-        shape = RoundedCornerShape(26.dp),
-        color = OneUiCard,
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (!hasNotificationAccess) OneUiBlue.copy(alpha = 0.45f) else LiveEmerald.copy(alpha = 0.35f)
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 22.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(if (!hasNotificationAccess) OneUiBlueContainer else LiveContainer),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (!hasNotificationAccess) {
-                        Icons.Rounded.NotificationsActive
-                    } else {
-                        Icons.Rounded.MarkChatUnread
-                    },
-                    contentDescription = null,
-                    tint = if (!hasNotificationAccess) OneUiBlue else LiveEmerald,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = if (!hasNotificationAccess) {
-                    "Turn on Notification Access"
-                } else {
-                    "Archive is ready"
-                },
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            Text(
-                text = if (!hasNotificationAccess) {
-                    "Rewind saves incoming chat notifications privately on your phone so deleted and edited messages stay readable."
-                } else {
-                    "Incoming messages from your monitored apps will appear here automatically — with edit history and deleted texts preserved."
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(Modifier.height(18.dp))
-
-            if (!hasNotificationAccess) {
-                Button(
-                    onClick = onOpenNotificationSettings,
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = OneUiBlue,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("empty_grant_access_button")
-                ) {
-                    Text(
-                        text = "Turn On Notification Access",
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onOpenAppsTab,
-                    shape = RoundedCornerShape(50),
-                    border = BorderStroke(1.dp, OneUiOutline),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("ready_choose_apps_button")
-                ) {
-                    Text(
-                        text = "Review Monitored Apps",
-                        color = OneUiBlue,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SetupOptionRow(
-    icon: ImageVector,
-    iconTint: Color,
-    title: String,
-    subtitle: String,
-    isDone: Boolean,
-    actionLabel: String,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (isDone) Icons.Rounded.CheckCircle else icon,
-            contentDescription = null,
-            tint = if (isDone) LiveEmerald else iconTint,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = actionLabel,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (isDone) LiveEmerald else OneUiBlue
-        )
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = TextTertiary,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
 private fun StatCell(
     value: String,
     label: String,
@@ -950,6 +724,75 @@ private fun ConversationRow(
                 if (conversation.editedCount > 0) {
                     EditedPill(count = conversation.editedCount)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArchiveReadyCard(onOpenAppsTab: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+        shape = RoundedCornerShape(26.dp),
+        color = OneUiCard,
+        border = BorderStroke(width = 1.dp, color = LiveEmerald.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(LiveContainer),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MarkChatUnread,
+                    contentDescription = null,
+                    tint = LiveEmerald,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "Archive is ready",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            Text(
+                text = "Incoming messages from your monitored apps will appear here automatically — with edit history and deleted texts preserved.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(18.dp))
+
+            OutlinedButton(
+                onClick = onOpenAppsTab,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, OneUiOutline),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("ready_choose_apps_button")
+            ) {
+                Text(
+                    text = "Review Monitored Apps",
+                    color = OneUiBlue,
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
     }
