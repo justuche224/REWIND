@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -107,6 +105,8 @@ import com.zynkart.rewind.ui.screens.VaultSettingsScreen
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingActions
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingHost
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
+import com.zynkart.rewind.ui.screens.onboarding.SetupOverlayHost
+import com.zynkart.rewind.ui.screens.onboarding.rememberSetupOverlayState
 import com.zynkart.rewind.ui.screens.onboarding.flow.FolderPickOrigin
 import com.zynkart.rewind.ui.screens.onboarding.flow.FolderPickRoute
 import com.zynkart.rewind.ui.screens.onboarding.flow.FolderPickRouting
@@ -115,7 +115,6 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.PendingFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
-import com.zynkart.rewind.ui.screens.onboarding.flow.SetupOverlay
 import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
 import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.ConnectMediaStep
@@ -252,8 +251,7 @@ fun EchoVaultRoot(
     val pendingFolderStepResult = remember { arrayOfNulls<(Uri?) -> Unit>(1) }
     var pendingFolderStep by rememberSaveable { mutableStateOf<String?>(null) }
     var recoveredFolderPick by remember { mutableStateOf<RecoveredFolderPick?>(null) }
-    var setupOverlayId by rememberSaveable { mutableStateOf<String?>(null) }
-    var setupOverlaySnapshot by remember { mutableStateOf<SetupItem?>(null) }
+    val setupOverlay = rememberSetupOverlayState()
     val rootScope = rememberCoroutineScope()
     val safFolderLauncher = rememberLauncherForActivityResult(
         contract = OpenDocumentTreeAtUriContract()
@@ -267,14 +265,7 @@ fun EchoVaultRoot(
             is FolderPickRoute.Verify -> {
                 val picked = uri ?: return@rememberLauncherForActivityResult
                 val preset = route.preset
-                if (route.origin == FolderPickOrigin.OVERLAY && setupOverlayId == null) {
-                    // Reopen the card's step so the user sees the outcome.
-                    FolderPickRouting.groupFor(preset.id)?.let { group ->
-                        val item = SetupItem.MediaMissing(group.appKey, group.appName)
-                        setupOverlayId = item.id
-                        setupOverlaySnapshot = item
-                    }
-                }
+                if (route.origin == FolderPickOrigin.OVERLAY) setupOverlay.openForPick(preset.id)
                 recoveredFolderPick = RecoveredFolderPick(preset.id, picked, result = null)
                 rootScope.launch {
                     val result = viewModel.connectFolderForStep(preset, picked)
@@ -684,10 +675,7 @@ fun EchoVaultRoot(
                                             if (!hasNotificationAccess) openNotificationSettings()
                                             else navigateTopLevel(Routes.VAULT)
                                         },
-                                        onOpenSetupItem = {
-                                            setupOverlayId = it.id
-                                            setupOverlaySnapshot = it
-                                        },
+                                        onOpenSetupItem = { setupOverlay.open(it) },
                                         onDismissSetupItem = { viewModel.dismissSetupItem(it.id) },
                                         modifier = Modifier
                                             .weight(0.42f)
@@ -771,10 +759,7 @@ fun EchoVaultRoot(
                                         if (!hasNotificationAccess) openNotificationSettings()
                                         else navigateTopLevel(Routes.VAULT)
                                     },
-                                    onOpenSetupItem = {
-                                        setupOverlayId = it.id
-                                        setupOverlaySnapshot = it
-                                    },
+                                    onOpenSetupItem = { setupOverlay.open(it) },
                                     onDismissSetupItem = { viewModel.dismissSetupItem(it.id) }
                                 )
                             }
@@ -908,63 +893,19 @@ fun EchoVaultRoot(
             }
         }
 
-        val overlayItem = SetupOverlay.resolve(setupOverlayId, setupItems, setupOverlaySnapshot)
-        LaunchedEffect(overlayItem) {
-            if (overlayItem != null) setupOverlaySnapshot = overlayItem
-        }
-        if (setupOverlayId != null && overlayItem == null) {
-            // Restored after process death for an item that is no longer there.
-            LaunchedEffect(Unit) { setupOverlayId = null }
-        }
-        if (overlayItem != null) {
-            val closeOverlay = {
-                setupOverlayId = null
-                setupOverlaySnapshot = null
-            }
-            BackHandler(onBack = closeOverlay)
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background,
-            ) {
-                Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    when (overlayItem) {
-                        SetupItem.AccessOff -> AccessStep(
-                            isAccessGranted = onboardingActions.isAccessGranted,
-                            openAccess = onboardingActions.openAccess,
-                            onResumeCheck = onboardingActions.requestRebind,
-                            onNotNow = closeOverlay,
-                            onContinue = closeOverlay,
-                        )
-                        SetupItem.BatteryRestricted -> KeepRunningStep(
-                            isBatteryUnrestricted = {
-                                isBatteryUnrestricted || onboardingActions.isBatteryUnrestricted()
-                            },
-                            openBattery = onboardingActions.openBattery,
-                            onNotNow = closeOverlay,
-                            onContinue = closeOverlay,
-                        )
-                        is SetupItem.MediaMissing -> ConnectMediaStep(
-                            appKey = overlayItem.appKey,
-                            watchedFolders = watchedFolders,
-                            pickFolderForStep = onboardingActions.pickFolderForStep,
-                            connectFolder = onboardingActions.connectFolder,
-                            probeFolder = onboardingActions.probeFolder,
-                            onContinue = closeOverlay,
-                            onDoThisLater = closeOverlay,
-                            recoveredFolderPick = onboardingActions.recoveredFolderPick,
-                            onRecoveredFolderPickHandled = onboardingActions.onRecoveredFolderPickHandled,
-                        )
-                    }
-                    // The overlay covers the Scaffold's host, so messages show here, above the step's buttons.
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 120.dp)
-                    )
-                }
-            }
-        }
+        SetupOverlayHost(
+            overlay = setupOverlay,
+            setupItems = setupItems,
+            state = OnboardingUiState(
+                isBatteryUnrestricted = isBatteryUnrestricted,
+                monitoredApps = monitoredAppsSnapshot.orEmpty(),
+                isMonitoredAppsLoading = monitoredAppsSnapshot == null,
+                watchedFolders = watchedFolders,
+                dismissedSetupItemIds = settings.dismissedSetupItemIds,
+            ),
+            actions = onboardingActions,
+            snackbarHostState = snackbarHostState,
+        )
     }
 
     if (showMediaFolderGuide) {
