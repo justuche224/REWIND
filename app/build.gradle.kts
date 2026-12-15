@@ -22,6 +22,18 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  flavorDimensions += "distribution"
+  productFlavors {
+    create("direct") {
+      dimension = "distribution"
+      buildConfigField("boolean", "HAS_BATTERY_DIALOG", "true")
+    }
+    create("play") {
+      dimension = "distribution"
+      buildConfigField("boolean", "HAS_BATTERY_DIALOG", "false")
+    }
+  }
+
   // Release signing reads its keystore from env vars; debug uses the local debug.keystore.
   signingConfigs {
     create("release") {

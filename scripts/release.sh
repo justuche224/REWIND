@@ -23,12 +23,12 @@ fi
 
 case "${1:-bundle}" in
   bundle)
-    ./gradlew bundleRelease
-    echo "Built: app/build/outputs/bundle/release/app-release.aab"
+    ./gradlew bundlePlayRelease
+    echo "Built: app/build/outputs/bundle/playRelease/app-play-release.aab"
     ;;
   apk)
-    ./gradlew assembleRelease
-    echo "Built: app/build/outputs/apk/release/app-release.apk"
+    ./gradlew assembleDirectRelease
+    echo "Built: app/build/outputs/apk/direct/release/app-direct-release.apk"
     ;;
   *)
     echo "Usage: $0 [bundle|apk]" >&2
