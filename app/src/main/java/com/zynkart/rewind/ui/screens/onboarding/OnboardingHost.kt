@@ -21,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -75,16 +76,34 @@ fun OnboardingHost(
     onExitApp: () -> Unit,
     onFinished: () -> Unit,
 ) {
+    // Restoring needs the real step list; media steps only exist once apps have loaded.
+    if (state.isMonitoredAppsLoading) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
+        return
+    }
+    OnboardingHostContent(isReplay, savedStepId, state, actions, onExitApp, onFinished)
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun OnboardingHostContent(
+    isReplay: Boolean,
+    savedStepId: String?,
+    state: OnboardingUiState,
+    actions: OnboardingActions,
+    onExitApp: () -> Unit,
+    onFinished: () -> Unit,
+) {
     val enabledPackages = state.monitoredApps.filter { it.isEnabled }.map { it.packageName }.toSet()
     val steps = OnboardingFlow.steps(enabledPackages, state.hasNotificationAccess)
 
     var currentId by rememberSaveable {
-        mutableStateOf(OnboardingFlow.restore(savedStepId, steps).id)
+        mutableStateOf(OnboardingFlow.restore(savedStepId.takeUnless { isReplay }, steps).id)
     }
     // The step list can shrink under the user (access revoked, app deselected).
     val currentStep = OnboardingFlow.restore(currentId, steps)
 
-    LaunchedEffect(currentStep) { actions.saveStep(currentStep) }
+    LaunchedEffect(currentStep) { if (!isReplay) actions.saveStep(currentStep) }
 
     BackHandler {
         val previous = OnboardingFlow.previous(currentStep, steps)

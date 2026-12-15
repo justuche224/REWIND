@@ -21,7 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.zynkart.rewind.ui.screens.onboarding.guided.isReduceMotionEnabled
 import com.zynkart.rewind.ui.theme.RewindTheme
@@ -62,10 +62,10 @@ fun WelcomeStep(onGetStarted: () -> Unit) {
 /** A message card that picks up a "Deleted" chip while its text stays. Loops in 4 s; static under Reduce Motion. */
 @Composable
 private fun DeletedMessageDemo() {
-    val chipAlpha = if (isReduceMotionEnabled()) {
-        1f
+    val chipAlpha: () -> Float = if (isReduceMotionEnabled()) {
+        { 1f }
     } else {
-        val alpha by rememberInfiniteTransition(label = "deletedDemo").animateFloat(
+        val alphaState = rememberInfiniteTransition(label = "deletedDemo").animateFloat(
             initialValue = 0f,
             targetValue = 0f,
             animationSpec = infiniteRepeatable(
@@ -81,7 +81,8 @@ private fun DeletedMessageDemo() {
             ),
             label = "chipAlpha",
         )
-        alpha
+        val read: () -> Float = { alphaState.value }
+        read
     }
     val status = RewindTheme.status
     Surface(
@@ -103,7 +104,7 @@ private fun DeletedMessageDemo() {
                 Surface(
                     shape = CircleShape,
                     color = status.deletedContainer,
-                    modifier = Modifier.alpha(chipAlpha),
+                    modifier = Modifier.graphicsLayer { alpha = chipAlpha() },
                 ) {
                     Text(
                         "Deleted",
