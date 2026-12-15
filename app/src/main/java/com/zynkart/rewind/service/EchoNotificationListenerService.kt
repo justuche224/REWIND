@@ -47,7 +47,11 @@ class EchoNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn == null) return
+        val pkg = sbn?.packageName ?: return
+        if (OnboardingTestNotification.isTestNotification(pkg, packageName, sbn.tag)) {
+            _testPingAt.value = System.currentTimeMillis()
+            return
+        }
         serviceScope.launch {
             ingestStatusBarNotification(sbn = sbn, allowAutoSafScan = true)
         }
@@ -159,6 +163,9 @@ class EchoNotificationListenerService : NotificationListenerService() {
     companion object {
         private val _isConnected = MutableStateFlow(false)
         val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+        private val _testPingAt = MutableStateFlow<Long?>(null)
+        val testPingAt: StateFlow<Long?> = _testPingAt.asStateFlow()
 
         fun isNotificationAccessGranted(context: Context): Boolean {
             return NotificationManagerCompat
