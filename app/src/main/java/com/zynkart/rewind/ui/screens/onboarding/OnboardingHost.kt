@@ -33,15 +33,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.StateFlow
 import com.zynkart.rewind.data.local.MonitoredAppEntity
 import com.zynkart.rewind.data.local.WatchedFolderEntity
+import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.ui.components.PopularFolderPreset
 import com.zynkart.rewind.ui.components.SocialMediaFolderCatalog
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingFlow
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
 import com.zynkart.rewind.ui.screens.onboarding.guided.isReduceMotionEnabled
+import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.DoneStep
+import com.zynkart.rewind.ui.screens.onboarding.steps.TestItStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.WelcomeStep
 
 data class OnboardingUiState(
@@ -58,12 +62,16 @@ data class OnboardingUiState(
 class OnboardingActions(
     val openAccess: () -> Unit = {},
     val openBattery: () -> Unit = {},
-    val requestPostNotifications: () -> Unit = {},
+    val requestPostNotifications: ((granted: Boolean) -> Unit) -> Unit = {},
     val toggleApp: (String, Boolean) -> Unit = { _, _ -> },
     val enableApps: (Collection<String>) -> Unit = {},
     val refreshApps: () -> Unit = {},
     val pickFolderAtPreset: (PopularFolderPreset) -> Unit = {},
     val saveStep: (OnboardingStep) -> Unit = {},
+    val isAccessGranted: () -> Boolean = { false },
+    val postTestNotification: () -> Boolean = { false },
+    val cancelTestNotification: () -> Unit = {},
+    val requestRebind: () -> Unit = {},
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -75,13 +83,14 @@ fun OnboardingHost(
     actions: OnboardingActions,
     onExitApp: () -> Unit,
     onFinished: () -> Unit,
+    testPing: StateFlow<Long?> = EchoNotificationListenerService.testPingAt,
 ) {
     // Restoring needs the real step list; media steps only exist once apps have loaded.
     if (state.isMonitoredAppsLoading) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
         return
     }
-    OnboardingHostContent(isReplay, savedStepId, state, actions, onExitApp, onFinished)
+    OnboardingHostContent(isReplay, savedStepId, state, actions, onExitApp, onFinished, testPing)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -93,6 +102,7 @@ private fun OnboardingHostContent(
     actions: OnboardingActions,
     onExitApp: () -> Unit,
     onFinished: () -> Unit,
+    testPing: StateFlow<Long?>,
 ) {
     val enabledPackages = state.monitoredApps.filter { it.isEnabled }.map { it.packageName }.toSet()
     val steps = OnboardingFlow.steps(enabledPackages, state.hasNotificationAccess)
@@ -152,8 +162,26 @@ private fun OnboardingHostContent(
                     onTurnOnAccess = actions.openAccess,
                     onFinish = onFinished,
                 )
-                OnboardingStep.Access -> PlaceholderStep("Turn on access", goNext)
-                OnboardingStep.TestIt -> PlaceholderStep("Test it", goNext)
+                OnboardingStep.Access -> AccessStep(
+                    isAccessGranted = actions.isAccessGranted,
+                    openAccess = actions.openAccess,
+                    onResumeCheck = actions.requestRebind,
+                    onNotNow = goNext,
+                    onContinue = {
+                        // The list only grows to include TestIt once access is on; don't wait for state.
+                        val live = OnboardingFlow.steps(enabledPackages, accessGranted = true)
+                        currentId = OnboardingFlow.next(step, live).id
+                    },
+                )
+                OnboardingStep.TestIt -> TestItStep(
+                    needsPostPermission = !state.hasPostNotificationPermission,
+                    requestPostNotifications = actions.requestPostNotifications,
+                    postTestNotification = actions.postTestNotification,
+                    cancelTestNotification = actions.cancelTestNotification,
+                    requestRebind = actions.requestRebind,
+                    testPing = testPing,
+                    onContinue = goNext,
+                )
                 OnboardingStep.PickApps -> PlaceholderStep("Which chats should Rewind save?", goNext)
                 is OnboardingStep.ConnectMedia -> {
                     val appName = SocialMediaFolderCatalog.POPULAR_APPS
