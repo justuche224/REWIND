@@ -308,7 +308,7 @@ private fun SuccessCheck(reduceMotion: Boolean) {
 }
 
 @Composable
-private fun isReduceMotionEnabled(): Boolean =
+internal fun isReduceMotionEnabled(): Boolean =
     Settings.Global.getFloat(
         LocalContext.current.contentResolver,
         Settings.Global.ANIMATOR_DURATION_SCALE,
