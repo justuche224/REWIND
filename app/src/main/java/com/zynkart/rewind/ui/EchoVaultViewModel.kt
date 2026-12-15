@@ -20,7 +20,10 @@ import com.zynkart.rewind.data.prefs.VaultSettings
 import com.zynkart.rewind.data.storage.VaultStorageStats
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.service.VaultAlertNotifier
+import com.zynkart.rewind.ui.components.PopularFolderPreset
 import com.zynkart.rewind.ui.components.SafFolderPathHelper
+import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
+import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectionVerifier
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.worker.SafSyncLogic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -444,31 +447,55 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addWatchedSafFolder(treeUri: Uri) {
-        viewModelScope.launch {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            runCatching {
-                app.contentResolver.takePersistableUriPermission(treeUri, flags)
+        viewModelScope.launch { connectWatchedSafFolder(treeUri) }
+    }
+
+    /**
+     * Onboarding media step: verify the pick first. Only a matching folder is added; a wrong
+     * one gets its persisted grant released (unless it is already watched) and nothing is added.
+     */
+    suspend fun connectFolderForStep(preset: PopularFolderPreset, pickedUri: Uri): MediaConnectResult {
+        val result = MediaConnectionVerifier.evaluate(preset, pickedUri.toString())
+        when (result) {
+            is MediaConnectResult.Connected -> connectWatchedSafFolder(pickedUri)
+            is MediaConnectResult.WrongFolder -> {
+                if (watchedFolders.value.none { it.treeUri == pickedUri.toString() }) {
+                    runCatching {
+                        app.contentResolver.releasePersistableUriPermission(
+                            pickedUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
             }
-            val treeUriString = treeUri.toString()
-            val doc = DocumentFile.fromTreeUri(app, treeUri)
-            val rawName = doc?.name?.takeIf { it.isNotBlank() }
-                ?: treeUri.lastPathSegment?.substringAfterLast(':')
-                ?: "Selected folder"
-            val displayName = SafFolderPathHelper.formatFriendlyFolderName(treeUriString, rawName)
-            repository.addWatchedFolder(treeUriString, displayName)
-            val isWeeklyLeaf = SafSyncLogic.isWeeklySubfolderName(rawName)
-            val isSmartWhatsApp = SafFolderPathHelper.isSmartWhatsAppRoot(treeUriString)
-            val addedMessage = when {
-                isWeeklyLeaf ->
-                    "Connected \"$displayName\" — tip: connect parent \"WhatsApp Voice Notes\" so new weeks auto-sync"
-                isSmartWhatsApp ->
-                    "Connected \"$displayName\" — scanning 6 chat folders (skipping Stickers & Sent)"
-                else ->
-                    "Connected \"$displayName\" — saved files will appear in Media"
-            }
-            showMessage(addedMessage)
-            scanSafFoldersNow(preserveExistingMessage = isWeeklyLeaf || isSmartWhatsApp)
         }
+        return result
+    }
+
+    private suspend fun connectWatchedSafFolder(treeUri: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(treeUri, flags)
+        }
+        val treeUriString = treeUri.toString()
+        val doc = DocumentFile.fromTreeUri(app, treeUri)
+        val rawName = doc?.name?.takeIf { it.isNotBlank() }
+            ?: treeUri.lastPathSegment?.substringAfterLast(':')
+            ?: "Selected folder"
+        val displayName = SafFolderPathHelper.formatFriendlyFolderName(treeUriString, rawName)
+        repository.addWatchedFolder(treeUriString, displayName)
+        val isWeeklyLeaf = SafSyncLogic.isWeeklySubfolderName(rawName)
+        val isSmartWhatsApp = SafFolderPathHelper.isSmartWhatsAppRoot(treeUriString)
+        val addedMessage = when {
+            isWeeklyLeaf ->
+                "Connected \"$displayName\" — tip: connect parent \"WhatsApp Voice Notes\" so new weeks auto-sync"
+            isSmartWhatsApp ->
+                "Connected \"$displayName\" — scanning 6 chat folders (skipping Stickers & Sent)"
+            else ->
+                "Connected \"$displayName\" — saved files will appear in Media"
+        }
+        showMessage(addedMessage)
+        scanSafFoldersNow(preserveExistingMessage = isWeeklyLeaf || isSmartWhatsApp)
     }
 
     fun toggleWatchedFolder(treeUri: String, enabled: Boolean) {
