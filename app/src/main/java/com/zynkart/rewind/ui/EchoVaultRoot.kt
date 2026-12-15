@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -455,6 +456,12 @@ fun EchoVaultRoot(
                     probeFolder = { uri -> MediaFolderProbe.probe(context, uri) },
                     saveStep = viewModel::saveOnboardingStep,
                     isAccessGranted = { EchoNotificationListenerService.isNotificationAccessGranted(context) },
+                    isBatteryUnrestricted = {
+                        runCatching {
+                            (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                                ?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+                        }.getOrDefault(false)
+                    },
                     postTestNotification = { OnboardingTestNotification.post(context) },
                     cancelTestNotification = { OnboardingTestNotification.cancel(context) },
                     requestRebind = { EchoNotificationListenerService.requestRebindIfPermitted(context) },
