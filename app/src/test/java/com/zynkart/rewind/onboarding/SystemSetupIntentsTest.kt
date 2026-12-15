@@ -1,10 +1,13 @@
 package com.zynkart.rewind.onboarding
 
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.provider.Settings
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,5 +55,50 @@ class SystemSetupIntentsTest {
 
         assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, intent.action)
         assertNull(intent.data)
+    }
+
+    @Test
+    fun accessFallsBackToListWhenDetailScreenIsMissing() {
+        val tried = mutableListOf<String?>()
+        val opened = SystemSetupIntents.openNotificationAccess(context) { intent ->
+            tried += intent.action
+            if (intent.action == Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS) {
+                throw ActivityNotFoundException()
+            }
+        }
+        assertTrue(opened)
+        assertEquals(
+            listOf(
+                Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS,
+                Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS,
+            ),
+            tried
+        )
+    }
+
+    @Test
+    fun accessUsesDetailScreenWhenItExists() {
+        val tried = mutableListOf<String?>()
+        assertTrue(SystemSetupIntents.openNotificationAccess(context) { tried += it.action })
+        assertEquals(listOf(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS), tried)
+    }
+
+    @Test
+    fun accessReportsFailureWhenNothingOpens() {
+        assertFalse(SystemSetupIntents.openNotificationAccess(context) { throw ActivityNotFoundException() })
+    }
+
+    @Test
+    fun batteryFallsBackToAppDetails() {
+        val tried = mutableListOf<String?>()
+        val opened = SystemSetupIntents.openBattery(context, hasBatteryDialog = true) { intent ->
+            tried += intent.action
+            if (intent.action == Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) throw ActivityNotFoundException()
+        }
+        assertTrue(opened)
+        assertEquals(
+            listOf(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Settings.ACTION_APPLICATION_DETAILS_SETTINGS),
+            tried
+        )
     }
 }

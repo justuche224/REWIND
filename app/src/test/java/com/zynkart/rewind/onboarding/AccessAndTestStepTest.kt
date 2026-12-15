@@ -54,6 +54,11 @@ class AccessAndTestStepTest {
         }
     }
 
+    @Test fun accessCaptionGuidesThroughTheList() {
+        show("access", OnboardingUiState(hasNotificationAccess = false))
+        composeRule.onNodeWithText("Find Rewind in the list, turn it on, then come back.").assertExists()
+    }
+
     @Test fun notNowSkipsTestIt() {
         show("access", OnboardingUiState(hasNotificationAccess = false))
         composeRule.onNodeWithText("Let Rewind see your chat notifications").assertIsDisplayed()
