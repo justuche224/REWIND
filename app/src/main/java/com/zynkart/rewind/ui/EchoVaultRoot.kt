@@ -115,6 +115,7 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.PendingFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
+import com.zynkart.rewind.ui.screens.onboarding.flow.SetupOverlay
 import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
 import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.ConnectMediaStep
@@ -683,7 +684,10 @@ fun EchoVaultRoot(
                                             if (!hasNotificationAccess) openNotificationSettings()
                                             else navigateTopLevel(Routes.VAULT)
                                         },
-                                        onOpenSetupItem = { setupOverlayId = it.id },
+                                        onOpenSetupItem = {
+                                            setupOverlayId = it.id
+                                            setupOverlaySnapshot = it
+                                        },
                                         onDismissSetupItem = { viewModel.dismissSetupItem(it.id) },
                                         modifier = Modifier
                                             .weight(0.42f)
@@ -767,7 +771,10 @@ fun EchoVaultRoot(
                                         if (!hasNotificationAccess) openNotificationSettings()
                                         else navigateTopLevel(Routes.VAULT)
                                     },
-                                    onOpenSetupItem = { setupOverlayId = it.id },
+                                    onOpenSetupItem = {
+                                        setupOverlayId = it.id
+                                        setupOverlaySnapshot = it
+                                    },
                                     onDismissSetupItem = { viewModel.dismissSetupItem(it.id) }
                                 )
                             }
@@ -901,13 +908,19 @@ fun EchoVaultRoot(
             }
         }
 
-        val overlayItem = setupOverlayId?.let { id -> setupItems.firstOrNull { it.id == id } }
+        val overlayItem = SetupOverlay.resolve(setupOverlayId, setupItems, setupOverlaySnapshot)
+        LaunchedEffect(overlayItem) {
+            if (overlayItem != null) setupOverlaySnapshot = overlayItem
+        }
         if (setupOverlayId != null && overlayItem == null) {
-            // The item was fixed or dismissed while open.
+            // Restored after process death for an item that is no longer there.
             LaunchedEffect(Unit) { setupOverlayId = null }
         }
         if (overlayItem != null) {
-            val closeOverlay = { setupOverlayId = null }
+            val closeOverlay = {
+                setupOverlayId = null
+                setupOverlaySnapshot = null
+            }
             BackHandler(onBack = closeOverlay)
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -942,6 +955,13 @@ fun EchoVaultRoot(
                             onRecoveredFolderPickHandled = onboardingActions.onRecoveredFolderPickHandled,
                         )
                     }
+                    // The overlay covers the Scaffold's host, so messages show here, above the step's buttons.
+                    SnackbarHost(
+                        hostState = snackbarHostState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 120.dp)
+                    )
                 }
             }
         }
