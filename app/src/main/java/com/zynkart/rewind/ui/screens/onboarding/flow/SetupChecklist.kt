@@ -47,3 +47,15 @@ object SetupChecklist {
         }
     }
 }
+
+/**
+ * Which item the Chats card overlay shows. Once an item has been shown, the overlay stays on it
+ * after the item is fixed, so its step can show "It worked" and the proof; it closes on the
+ * step's own Continue or Not now. An item never seen (restored after process death) closes it.
+ */
+object SetupOverlay {
+    fun resolve(overlayId: String?, liveItems: List<SetupItem>, shownItem: SetupItem?): SetupItem? {
+        if (overlayId == null) return null
+        return liveItems.firstOrNull { it.id == overlayId } ?: shownItem?.takeIf { it.id == overlayId }
+    }
+}
