@@ -15,6 +15,7 @@ sealed interface SetupItem {
         ): SetupItem? = when {
             id == AccessOff.id -> AccessOff
             id == BatteryRestricted.id -> BatteryRestricted
+            id == NoAppsChosen.id -> NoAppsChosen
             id.startsWith("media:") -> catalog.firstOrNull { "media:${it.appKey}" == id }
                 ?.let { MediaMissing(it.appKey, it.appName) }
             else -> null
@@ -29,6 +30,11 @@ sealed interface SetupItem {
         override val id = "battery"
     }
 
+    /** No app is turned on in Pick apps, so Rewind saves nothing. */
+    data object NoAppsChosen : SetupItem {
+        override val id = "apps"
+    }
+
     data class MediaMissing(val appKey: String, val appName: String) : SetupItem {
         override val id = "media:$appKey"
     }
@@ -41,9 +47,14 @@ object SetupChecklist {
         enabledPackages: Set<String>,
         watchedFolders: List<WatchedFolderEntity>,
         dismissedIds: Set<String>,
+        appsLoaded: Boolean = true,
         catalog: List<PopularAppFolderGroup> = SocialMediaFolderCatalog.POPULAR_APPS
     ): List<SetupItem> = buildList {
         if (!hasAccess) add(SetupItem.AccessOff)
+        // Only once the app list is known, so a loading list never reads as "nothing chosen".
+        if (appsLoaded && enabledPackages.isEmpty() && SetupItem.NoAppsChosen.id !in dismissedIds) {
+            add(SetupItem.NoAppsChosen)
+        }
         if (!batteryUnrestricted && SetupItem.BatteryRestricted.id !in dismissedIds) {
             add(SetupItem.BatteryRestricted)
         }

@@ -17,13 +17,28 @@ import org.robolectric.annotation.Config
 class SetupChecklistTest {
 
     @Test fun accessOffAlwaysFirstAndNotDismissible() {
-        val items = SetupChecklist.compute(false, false, emptySet(), emptyList(), dismissedIds = setOf("access", "battery"))
+        val items = SetupChecklist.compute(false, false, emptySet(), emptyList(), dismissedIds = setOf("access", "battery", "apps"))
         assertEquals(listOf("access"), items.map { it.id })
     }
 
     @Test fun accessOffPrecedesOtherItems() {
         val items = SetupChecklist.compute(false, false, setOf("com.whatsapp"), emptyList(), emptySet())
         assertEquals(listOf("access", "battery", "media:whatsapp"), items.map { it.id })
+    }
+
+    @Test fun noAppsChosenIsListedAfterAccess() {
+        val items = SetupChecklist.compute(false, true, emptySet(), emptyList(), emptySet())
+        assertEquals(listOf(SetupItem.AccessOff, SetupItem.NoAppsChosen), items)
+    }
+
+    @Test fun noAppsChosenWaitsForTheAppList() {
+        val items = SetupChecklist.compute(true, true, emptySet(), emptyList(), emptySet(), appsLoaded = false)
+        assertEquals(emptyList<SetupItem>(), items)
+    }
+
+    @Test fun noAppsChosenIsDismissible() {
+        val items = SetupChecklist.compute(true, true, emptySet(), emptyList(), setOf("apps"))
+        assertEquals(emptyList<SetupItem>(), items)
     }
 
     @Test fun selectedAppWithoutFolderIsMissing() {

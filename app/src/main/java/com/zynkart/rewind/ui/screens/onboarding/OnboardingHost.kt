@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,6 +43,7 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingFlow
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
+import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
 import com.zynkart.rewind.ui.screens.onboarding.guided.isReduceMotionEnabled
 import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.ConnectMediaStep
@@ -148,6 +150,11 @@ private fun OnboardingHostContent(
         }
     }
 
+    // A setup item opened from Done (Access, Pick apps): shown over Done, back to Done when closed.
+    var doneDetourId by rememberSaveable { mutableStateOf<String?>(null) }
+    val doneDetour = doneDetourId?.let { SetupItem.fromId(it) }
+    BackHandler(enabled = doneDetour != null) { doneDetourId = null }
+
     val goNext = { currentId = OnboardingFlow.next(currentStep, steps).id }
     val reduceMotion = isReduceMotionEnabled()
     val lastIndex = steps.lastIndex.coerceAtLeast(1)
@@ -164,6 +171,12 @@ private fun OnboardingHostContent(
                 .fillMaxWidth()
                 .padding(horizontal = 24.dp, vertical = 16.dp),
         )
+        if (doneDetour != null) {
+            Box(modifier = Modifier.weight(1f)) {
+                SetupItemStep(item = doneDetour, state = state, actions = actions, onClose = { doneDetourId = null })
+            }
+            return@Column
+        }
         AnimatedContent(
             targetState = currentStep,
             modifier = Modifier.weight(1f),
@@ -182,8 +195,9 @@ private fun OnboardingHostContent(
                         enabledPackages = enabledPackages,
                         watchedFolders = state.watchedFolders,
                         dismissedIds = state.dismissedSetupItemIds,
+                        appsLoaded = !state.isMonitoredAppsLoading,
                     ),
-                    onTurnOnAccess = actions.openAccess,
+                    onOpenItem = { doneDetourId = it.id },
                     onFinish = onFinished,
                 )
                 OnboardingStep.Access -> AccessStep(

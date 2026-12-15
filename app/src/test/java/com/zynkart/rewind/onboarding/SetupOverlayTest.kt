@@ -25,7 +25,7 @@ class SetupOverlayTest {
     }
 
     @Test fun everyItemCanBeRebuiltFromItsId() {
-        for (item in listOf(SetupItem.AccessOff, SetupItem.BatteryRestricted, media)) {
+        for (item in listOf(SetupItem.AccessOff, SetupItem.BatteryRestricted, SetupItem.NoAppsChosen, media)) {
             assertEquals(item, SetupItem.fromId(item.id))
         }
         assertNull(SetupItem.fromId("media:nope"))
