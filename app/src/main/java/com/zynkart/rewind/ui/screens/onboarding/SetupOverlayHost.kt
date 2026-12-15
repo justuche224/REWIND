@@ -2,9 +2,10 @@ package com.zynkart.rewind.ui.screens.onboarding
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
@@ -20,9 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.zynkart.rewind.ui.screens.onboarding.flow.FolderPickRouting
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupOverlay
@@ -137,15 +136,14 @@ fun SetupOverlayHost(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            SetupItemStep(item = item, state = state, actions = actions, onClose = close)
-            // The overlay covers the Scaffold's host, so messages show here, above the step's buttons.
-            SnackbarHost(
-                hostState = snackbarHostState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 120.dp)
-            )
+        Column(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                SetupItemStep(item = item, state = state, actions = actions, onClose = close)
+            }
+            // The only host while the overlay is open (the Scaffold's is hidden). It takes its own
+            // room under the step's buttons, inside the navigation and keyboard insets, so it never
+            // covers the step, even in landscape.
+            SnackbarHost(hostState = snackbarHostState)
         }
     }
 }
