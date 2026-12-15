@@ -10,9 +10,9 @@
 -keep @androidx.room.Dao interface * { *; }
 
 # Keep WorkManager CoroutineWorker subclasses instantiated via reflection
--keep class com.example.worker.** extends androidx.work.ListenableWorker {
+-keep class com.zynkart.rewind.worker.** extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
 
 # Keep NotificationListenerService implementation referenced in AndroidManifest.xml
--keep class com.example.service.EchoNotificationListenerService { *; }
+-keep class com.zynkart.rewind.service.EchoNotificationListenerService { *; }
