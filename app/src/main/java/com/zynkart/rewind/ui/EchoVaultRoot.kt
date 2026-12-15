@@ -87,6 +87,8 @@ import com.zynkart.rewind.R
 import com.zynkart.rewind.data.local.ConversationEntity
 import com.zynkart.rewind.data.storage.ThreadExportFormatter
 import com.zynkart.rewind.data.storage.VaultBackupManager
+import com.zynkart.rewind.service.EchoNotificationListenerService
+import com.zynkart.rewind.service.OnboardingTestNotification
 import com.zynkart.rewind.service.VaultAlertNotifier
 import com.zynkart.rewind.ui.components.BackupPassphraseDialog
 import com.zynkart.rewind.ui.components.MediaFolderGuideSheet
@@ -235,9 +237,12 @@ fun EchoVaultRoot(
         }
     }
 
+    val pendingPostNotificationResult = remember { arrayOfNulls<(Boolean) -> Unit>(1) }
     val postNotificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted: Boolean ->
+        val onboardingCallback = pendingPostNotificationResult[0]
+        pendingPostNotificationResult[0] = null
         if (granted) {
             viewModel.setAlertOnDeleteOrEdit(true)
             viewModel.showMessage("Quiet deletion & edit alerts enabled")
@@ -245,6 +250,7 @@ fun EchoVaultRoot(
             viewModel.setAlertOnDeleteOrEdit(false)
             viewModel.showMessage("Notification permission denied — quiet alerts remain off")
         }
+        onboardingCallback?.invoke(granted)
     }
 
     val exportThreadTxtLauncher = rememberLauncherForActivityResult(
@@ -412,7 +418,18 @@ fun EchoVaultRoot(
                 actions = OnboardingActions(
                     openAccess = openNotificationSettings,
                     openBattery = openBatterySettings,
-                    requestPostNotifications = { toggleQuietAlerts(true) },
+                    requestPostNotifications = { onResult ->
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            VaultAlertNotifier.hasNotificationPermission(context)
+                        ) {
+                            viewModel.setAlertOnDeleteOrEdit(true)
+                            onResult(true)
+                        } else {
+                            pendingPostNotificationResult[0] = onResult
+                            viewModel.markExternalLauncherStarted()
+                            postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    },
                     toggleApp = viewModel::setAppMonitored,
                     enableApps = { pkgs ->
                         viewModel.setAppsMonitored(pkgs, true)
@@ -421,6 +438,10 @@ fun EchoVaultRoot(
                     refreshApps = viewModel::refreshInstalledApps,
                     pickFolderAtPreset = pickSafFolderAtPreset,
                     saveStep = viewModel::saveOnboardingStep,
+                    isAccessGranted = { EchoNotificationListenerService.isNotificationAccessGranted(context) },
+                    postTestNotification = { OnboardingTestNotification.post(context) },
+                    cancelTestNotification = { OnboardingTestNotification.cancel(context) },
+                    requestRebind = { EchoNotificationListenerService.requestRebindIfPermitted(context) },
                 ),
                 onExitApp = { (context as? Activity)?.finish() },
                 onFinished = {
