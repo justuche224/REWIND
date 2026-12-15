@@ -23,7 +23,7 @@ import com.zynkart.rewind.service.VaultAlertNotifier
 import com.zynkart.rewind.ui.components.PopularFolderPreset
 import com.zynkart.rewind.ui.components.SafFolderPathHelper
 import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
-import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectionVerifier
+import com.zynkart.rewind.ui.screens.onboarding.flow.FolderStepConnector
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.worker.SafSyncLogic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -454,23 +454,21 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
      * Onboarding media step: verify the pick first. Only a matching folder is added; a wrong
      * one gets its persisted grant released (unless it is already watched) and nothing is added.
      */
-    suspend fun connectFolderForStep(preset: PopularFolderPreset, pickedUri: Uri): MediaConnectResult {
-        val result = MediaConnectionVerifier.evaluate(preset, pickedUri.toString())
-        when (result) {
-            is MediaConnectResult.Connected -> connectWatchedSafFolder(pickedUri)
-            is MediaConnectResult.WrongFolder -> {
-                if (watchedFolders.value.none { it.treeUri == pickedUri.toString() }) {
-                    runCatching {
-                        app.contentResolver.releasePersistableUriPermission(
-                            pickedUri,
-                            Intent.FLAG_GRANT_READ_URI_PERMISSION
-                        )
-                    }
+    suspend fun connectFolderForStep(preset: PopularFolderPreset, pickedUri: Uri): MediaConnectResult =
+        FolderStepConnector.connect(
+            preset = preset,
+            pickedUri = pickedUri.toString(),
+            isAlreadyWatched = { uri -> watchedFolders.value.any { it.treeUri == uri } },
+            addFolder = { connectWatchedSafFolder(pickedUri) },
+            releaseGrant = {
+                runCatching {
+                    app.contentResolver.releasePersistableUriPermission(
+                        pickedUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
                 }
-            }
-        }
-        return result
-    }
+            },
+        )
 
     private suspend fun connectWatchedSafFolder(treeUri: Uri) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION

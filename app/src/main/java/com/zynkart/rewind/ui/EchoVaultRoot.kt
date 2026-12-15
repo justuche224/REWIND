@@ -65,6 +65,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,7 +107,12 @@ import com.zynkart.rewind.ui.screens.VaultSettingsScreen
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingActions
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingHost
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
+import com.zynkart.rewind.ui.screens.onboarding.flow.FolderPickOrigin
+import com.zynkart.rewind.ui.screens.onboarding.flow.FolderPickRoute
+import com.zynkart.rewind.ui.screens.onboarding.flow.FolderPickRouting
 import com.zynkart.rewind.ui.screens.onboarding.flow.MediaFolderProbe
+import com.zynkart.rewind.ui.screens.onboarding.flow.PendingFolderPick
+import com.zynkart.rewind.ui.screens.onboarding.flow.RecoveredFolderPick
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
 import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
@@ -121,6 +127,7 @@ import com.zynkart.rewind.ui.theme.OneUiDivider
 import com.zynkart.rewind.ui.theme.OneUiSurface
 import com.zynkart.rewind.ui.theme.TextSecondary
 import com.zynkart.rewind.ui.theme.TextTertiary
+import kotlinx.coroutines.launch
 
 object Routes {
     const val CHATS = "chats"
@@ -239,16 +246,42 @@ fun EchoVaultRoot(
         }
     }
 
+    // Guided folder picks: the live step callback, plus a saveable record of which preset the
+    // pick is for, so a result that lands after recreation is still verified, never added blindly.
     val pendingFolderStepResult = remember { arrayOfNulls<(Uri?) -> Unit>(1) }
+    var pendingFolderStep by rememberSaveable { mutableStateOf<String?>(null) }
+    var recoveredFolderPick by remember { mutableStateOf<RecoveredFolderPick?>(null) }
+    var setupOverlayId by rememberSaveable { mutableStateOf<String?>(null) }
+    var setupOverlaySnapshot by remember { mutableStateOf<SetupItem?>(null) }
+    val rootScope = rememberCoroutineScope()
     val safFolderLauncher = rememberLauncherForActivityResult(
         contract = OpenDocumentTreeAtUriContract()
     ) { uri: Uri? ->
-        val onboardingCallback = pendingFolderStepResult[0]
+        val liveCallback = pendingFolderStepResult[0]
         pendingFolderStepResult[0] = null
-        if (onboardingCallback != null) {
-            onboardingCallback(uri)
-        } else if (uri != null) {
-            viewModel.addWatchedSafFolder(uri)
+        val pending = PendingFolderPick.decode(pendingFolderStep)
+        pendingFolderStep = null
+        when (val route = FolderPickRouting.route(uri, liveCallback, pending)) {
+            is FolderPickRoute.Live -> route.callback(uri)
+            is FolderPickRoute.Verify -> {
+                val picked = uri ?: return@rememberLauncherForActivityResult
+                val preset = route.preset
+                if (route.origin == FolderPickOrigin.OVERLAY && setupOverlayId == null) {
+                    // Reopen the card's step so the user sees the outcome.
+                    FolderPickRouting.groupFor(preset.id)?.let { group ->
+                        val item = SetupItem.MediaMissing(group.appKey, group.appName)
+                        setupOverlayId = item.id
+                        setupOverlaySnapshot = item
+                    }
+                }
+                recoveredFolderPick = RecoveredFolderPick(preset.id, picked, result = null)
+                rootScope.launch {
+                    val result = viewModel.connectFolderForStep(preset, picked)
+                    recoveredFolderPick = RecoveredFolderPick(preset.id, picked, result)
+                }
+            }
+            FolderPickRoute.AddUnverified -> uri?.let(viewModel::addWatchedSafFolder)
+            FolderPickRoute.Ignore -> Unit
         }
     }
 
@@ -326,20 +359,33 @@ fun EchoVaultRoot(
         viewModel.markExternalLauncherStarted()
         openSystemBatterySettings(context)
     }
+    val launchFolderPicker: (Uri?) -> Boolean = { initialUri ->
+        val opened = runCatching { safFolderLauncher.launch(initialUri) }.isSuccess
+        if (!opened) viewModel.showMessage("This phone can't open the folder picker")
+        opened
+    }
     val pickSafFolder = {
         viewModel.markExternalLauncherStarted()
-        safFolderLauncher.launch(null)
+        launchFolderPicker(null)
+        Unit
     }
     val pickSafFolderAtPreset: (PopularFolderPreset) -> Unit = { preset ->
         viewModel.markExternalLauncherStarted()
         val initialUri = SafFolderPathHelper.buildInitialDocumentUri(preset.preferredRelativePath())
-        safFolderLauncher.launch(initialUri)
+        launchFolderPicker(initialUri)
     }
-    val pickFolderForStep: (PopularFolderPreset, (Uri?) -> Unit) -> Unit = { preset, onResult ->
+    val pickFolderForStep: (PopularFolderPreset, (Uri?) -> Unit) -> Boolean = { preset, onResult ->
         pendingFolderStepResult[0] = onResult
+        val origin = if (showOnboarding) FolderPickOrigin.ONBOARDING else FolderPickOrigin.OVERLAY
+        pendingFolderStep = PendingFolderPick(origin, preset.id).encode()
         viewModel.markExternalLauncherStarted()
         val initialUri = SafFolderPathHelper.buildInitialDocumentUri(preset.preferredRelativePath())
-        safFolderLauncher.launch(initialUri)
+        val opened = runCatching { safFolderLauncher.launch(initialUri) }.isSuccess
+        if (!opened) {
+            pendingFolderStepResult[0] = null
+            pendingFolderStep = null
+        }
+        opened
     }
     val startExportThread: (ConversationEntity, Boolean) -> Unit = { conv, asJson ->
         pendingExportConversationId = conv.id
@@ -433,6 +479,8 @@ fun EchoVaultRoot(
         pickFolderAtPreset = pickSafFolderAtPreset,
         pickFolderForStep = pickFolderForStep,
         connectFolder = viewModel::connectFolderForStep,
+        recoveredFolderPick = recoveredFolderPick,
+        onRecoveredFolderPickHandled = { recoveredFolderPick = null },
         probeFolder = { uri -> MediaFolderProbe.probe(context, uri) },
         saveStep = viewModel::saveOnboardingStep,
         isAccessGranted = { EchoNotificationListenerService.isNotificationAccessGranted(context) },
@@ -446,7 +494,6 @@ fun EchoVaultRoot(
         cancelTestNotification = { OnboardingTestNotification.cancel(context) },
         requestRebind = { EchoNotificationListenerService.requestRebindIfPermitted(context) },
     )
-    var setupOverlayId by rememberSaveable { mutableStateOf<String?>(null) }
     val setupItems = SetupChecklist.compute(
         hasAccess = hasNotificationAccess,
         batteryUnrestricted = isBatteryUnrestricted,
@@ -901,6 +948,8 @@ fun EchoVaultRoot(
                             probeFolder = onboardingActions.probeFolder,
                             onContinue = closeOverlay,
                             onDoThisLater = closeOverlay,
+                            recoveredFolderPick = onboardingActions.recoveredFolderPick,
+                            onRecoveredFolderPickHandled = onboardingActions.onRecoveredFolderPickHandled,
                         )
                     }
                 }
