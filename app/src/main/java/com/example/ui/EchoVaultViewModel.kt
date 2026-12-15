@@ -542,6 +542,15 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setAppsMonitored(packageNames: Collection<String>, enabled: Boolean) {
+        if (packageNames.isEmpty()) return
+        viewModelScope.launch {
+            packageNames.forEach { pkg ->
+                repository.setAppEnabled(pkg, enabled)
+            }
+        }
+    }
+
     fun refreshInstalledApps() {
         viewModelScope.launch {
             repository.syncInstalledApps()
@@ -609,6 +618,12 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun dismissFolderTipsBanner() {
         viewModelScope.launch {
             repository.preferences.setDismissedFolderTipsBanner(true)
+        }
+    }
+
+    fun completeOnboarding() {
+        viewModelScope.launch {
+            repository.preferences.setOnboardingCompleted(true)
         }
     }
 

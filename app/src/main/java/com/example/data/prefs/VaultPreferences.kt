@@ -88,6 +88,7 @@ data class VaultSettings(
     val autoScanSafOnNotification: Boolean = true,
     val hasDismissedSetupBanner: Boolean = false,
     val hasDismissedFolderTipsBanner: Boolean = false,
+    val hasCompletedOnboarding: Boolean = false,
     val lastCleanupAt: Long = 0L,
     val safScanRules: SafScanRules = SafScanRules()
 ) {
@@ -110,6 +111,7 @@ class VaultPreferences(private val context: Context) {
         val AUTO_SCAN_SAF = booleanPreferencesKey("auto_scan_saf_on_notification")
         val DISMISSED_SETUP = booleanPreferencesKey("dismissed_setup_banner")
         val DISMISSED_FOLDER_TIPS = booleanPreferencesKey("dismissed_folder_tips_banner")
+        val COMPLETED_ONBOARDING = booleanPreferencesKey("completed_onboarding")
         val LAST_CLEANUP_AT = longPreferencesKey("last_cleanup_at")
 
         // SAF folder scanner limits & filters
@@ -135,6 +137,7 @@ class VaultPreferences(private val context: Context) {
             autoScanSafOnNotification = prefs[Keys.AUTO_SCAN_SAF] ?: true,
             hasDismissedSetupBanner = prefs[Keys.DISMISSED_SETUP] ?: false,
             hasDismissedFolderTipsBanner = prefs[Keys.DISMISSED_FOLDER_TIPS] ?: false,
+            hasCompletedOnboarding = prefs[Keys.COMPLETED_ONBOARDING] ?: false,
             lastCleanupAt = prefs[Keys.LAST_CLEANUP_AT] ?: 0L,
             safScanRules = SafScanRules(
                 includeImages = prefs[Keys.SAF_INCLUDE_IMAGES] ?: true,
@@ -186,6 +189,10 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setDismissedFolderTipsBanner(dismissed: Boolean) {
         context.vaultDataStore.edit { it[Keys.DISMISSED_FOLDER_TIPS] = dismissed }
+    }
+
+    suspend fun setOnboardingCompleted(completed: Boolean) {
+        context.vaultDataStore.edit { it[Keys.COMPLETED_ONBOARDING] = completed }
     }
 
     suspend fun recordLastCleanupAt(timestamp: Long) {

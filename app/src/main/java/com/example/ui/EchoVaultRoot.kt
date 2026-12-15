@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -98,6 +99,7 @@ import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.MediaVaultScreen
 import com.example.ui.screens.ThreadDetailScreen
 import com.example.ui.screens.VaultSettingsScreen
+import com.example.ui.screens.onboarding.OnboardingScreen
 import com.example.ui.theme.AmoledBlack
 import com.example.ui.theme.OneUiBlue
 import com.example.ui.theme.OneUiBlueContainer
@@ -181,7 +183,8 @@ fun EchoVaultRoot(
     val isMonitoredAppsLoading by viewModel.isMonitoredAppsLoading.collectAsStateWithLifecycle()
     val watchedFolders by viewModel.watchedFolders.collectAsStateWithLifecycle()
     val ignoredConversations by viewModel.ignoredConversations.collectAsStateWithLifecycle()
-    val settings by viewModel.vaultSettings.collectAsStateWithLifecycle()
+    val loadedSettings by viewModel.loadedVaultSettings.collectAsStateWithLifecycle()
+    val settings = loadedSettings ?: com.example.data.prefs.VaultSettings()
     val storageStats by viewModel.storageStats.collectAsStateWithLifecycle()
     val busyOperationLabel by viewModel.busyOperationLabel.collectAsStateWithLifecycle()
     val pendingNavigationConversationId by viewModel.pendingNavigationConversationId.collectAsStateWithLifecycle()
@@ -203,6 +206,9 @@ fun EchoVaultRoot(
     var showMediaFolderGuide by rememberSaveable { mutableStateOf(false) }
     var openFolderGuideWithTips by rememberSaveable { mutableStateOf(false) }
     var showSafScannerRules by rememberSaveable { mutableStateOf(false) }
+    var isReplayingOnboarding by rememberSaveable { mutableStateOf(false) }
+
+    val showOnboarding = !settings.hasCompletedOnboarding || isReplayingOnboarding
 
     LaunchedEffect(viewModel) {
         viewModel.snackbarEvents.collect { msg ->
@@ -372,6 +378,57 @@ fun EchoVaultRoot(
         } else {
             viewModel.showMessage("File is no longer available on disk")
         }
+    }
+
+    if (showOnboarding) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = AmoledBlack,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .padding(bottom = 84.dp)
+                )
+            }
+        ) { _ ->
+            OnboardingScreen(
+                isReplay = isReplayingOnboarding && settings.hasCompletedOnboarding,
+                hasNotificationAccess = hasNotificationAccess,
+                isListenerConnected = isListenerConnected,
+                isBatteryUnrestricted = isBatteryUnrestricted,
+                quietAlertsEnabled = settings.alertOnDeleteOrEdit,
+                hasPostNotificationPermission = hasPostNotificationPermission,
+                monitoredApps = monitoredApps,
+                isMonitoredAppsLoading = isMonitoredAppsLoading,
+                watchedFolders = watchedFolders,
+                onOpenNotificationSettings = openNotificationSettings,
+                onOpenBatterySettings = openBatterySettings,
+                onToggleQuietAlerts = toggleQuietAlerts,
+                onToggleApp = viewModel::setAppMonitored,
+                onEnableAllMessagingApps = { pkgs ->
+                    viewModel.setAppsMonitored(pkgs, true)
+                    viewModel.showMessage("Enabled ${pkgs.size} messaging app(s)")
+                },
+                onRefreshApps = viewModel::refreshInstalledApps,
+                onEnableFolderPreset = pickSafFolderAtPreset,
+                onToggleWatchedFolder = viewModel::toggleWatchedFolder,
+                onChooseCustomFolder = pickSafFolder,
+                onFinish = {
+                    val wasFirstRun = !settings.hasCompletedOnboarding
+                    if (wasFirstRun) {
+                        viewModel.completeOnboarding()
+                    }
+                    isReplayingOnboarding = false
+                    if (wasFirstRun) {
+                        viewModel.showMessage("You're all set — Rewind is ready")
+                    }
+                }
+            )
+        }
+        return
     }
 
     BoxWithConstraints(
@@ -732,7 +789,8 @@ fun EchoVaultRoot(
                                 onWipeEntireVault = onRequestWipeVault,
                                 onSelectRetentionDays = viewModel::setRetentionDays,
                                 onRunCleanupNow = viewModel::runCleanupNow,
-                                onClearMediaSource = viewModel::clearMediaSource
+                                onClearMediaSource = viewModel::clearMediaSource,
+                                onReplayOnboarding = { isReplayingOnboarding = true }
                             )
                         }
                     }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoDelete
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
@@ -56,8 +57,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.IgnoredConversationEntity
 import com.example.data.local.MediaAssetEntity
 import com.example.data.local.WatchedFolderEntity
@@ -115,6 +118,7 @@ fun VaultSettingsScreen(
     onSelectRetentionDays: (Int) -> Unit,
     onRunCleanupNow: () -> Unit,
     onClearMediaSource: (String, String) -> Unit,
+    onReplayOnboarding: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var clearConfirmSource by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -235,6 +239,17 @@ fun VaultSettingsScreen(
                     checked = settings.alertOnDeleteOrEdit && hasPostNotificationPermission,
                     onCheckedChange = onToggleAlertOnDeleteOrEdit,
                     tag = "settings_quiet_alerts_switch"
+                )
+
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+
+                SettingsActionRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = OneUiBlue,
+                    title = stringResource(R.string.settings_replay_onboarding_title),
+                    subtitle = stringResource(R.string.settings_replay_onboarding_subtitle),
+                    tag = "settings_replay_onboarding_row",
+                    onClick = onReplayOnboarding
                 )
             }
         }
