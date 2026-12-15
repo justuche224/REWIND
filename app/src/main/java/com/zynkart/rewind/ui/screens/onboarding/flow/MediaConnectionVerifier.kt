@@ -24,7 +24,7 @@ object MediaConnectionVerifier {
             candidates.any { it.startsWith("$picked/") } -> Coverage.PARENT
             candidates.any { picked.startsWith("$it/") } -> Coverage.SUBFOLDER
             else -> return MediaConnectResult.WrongFolder(
-                relativePath.substringAfterLast('/'),
+                relativePath.substringAfterLast('/').trim().ifEmpty { "that folder" },
                 preset.displayBreadcrumb()
             )
         }

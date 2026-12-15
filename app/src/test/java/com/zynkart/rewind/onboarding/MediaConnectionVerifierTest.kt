@@ -60,6 +60,13 @@ class MediaConnectionVerifierTest {
         )
     }
 
+    @Test fun blankPickedLabelUsesFallback() {
+        assertEquals(
+            MediaConnectResult.WrongFolder("that folder", whatsAppPrimary.displayBreadcrumb()),
+            evaluate("Foo/ /")
+        )
+    }
+
     private fun evaluate(path: String) = MediaConnectionVerifier.evaluate(whatsAppPrimary, tree(path))
 
     private fun tree(path: String) =
