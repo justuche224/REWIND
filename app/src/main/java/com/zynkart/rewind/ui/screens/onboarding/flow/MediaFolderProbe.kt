@@ -70,12 +70,12 @@ object MediaFolderProbe {
                             }
                             if (!mimeType.startsWith("image/") && !mimeType.startsWith("video/")) continue
 
-                            mediaCount++
                             val modified = if (modifiedIndex >= 0 && !cursor.isNull(modifiedIndex)) {
                                 cursor.getLong(modifiedIndex)
                             } else {
                                 0L
                             }
+                            mediaCount++
                             if (latestMediaId == null || modified > latestModified) {
                                 latestMediaId = id
                                 latestModified = modified
