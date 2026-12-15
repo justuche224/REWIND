@@ -410,6 +410,25 @@ fun VaultSettingsScreen(
             }
         }
 
+        item(key = "section_good_to_know") { SectionLabel("Good to know") }
+        item(key = "card_good_to_know") {
+            OneUiGroupCard {
+                Text(
+                    text = "One-time login codes (2FA/OTP) are skipped automatically, so they never land in your archive.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+                Text(
+                    text = "You can turn on Biometric App Lock above to keep Rewind private.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            }
+        }
+
         // ---- Storage & Auto-Cleanup ----
         item(key = "section_storage") { SectionLabel("Storage & Auto-Cleanup") }
         item(key = "card_storage") {

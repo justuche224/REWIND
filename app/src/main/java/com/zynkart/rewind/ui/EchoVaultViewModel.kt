@@ -20,7 +20,11 @@ import com.zynkart.rewind.data.prefs.VaultSettings
 import com.zynkart.rewind.data.storage.VaultStorageStats
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.service.VaultAlertNotifier
+import com.zynkart.rewind.ui.components.PopularFolderPreset
 import com.zynkart.rewind.ui.components.SafFolderPathHelper
+import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
+import com.zynkart.rewind.ui.screens.onboarding.flow.FolderStepConnector
+import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.worker.SafSyncLogic
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -185,11 +189,16 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private val _appSearchQuery = MutableStateFlow("")
     val appSearchQuery: StateFlow<String> = _appSearchQuery.asStateFlow()
 
-    val monitoredApps: StateFlow<List<MonitoredAppEntity>> = repository.monitoredApps
+    /** Null until the first emission, so list and loading can be read from one snapshot. */
+    val monitoredAppsState: StateFlow<List<MonitoredAppEntity>?> = repository.monitoredApps
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val monitoredApps: StateFlow<List<MonitoredAppEntity>> = monitoredAppsState
+        .map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val isMonitoredAppsLoading: StateFlow<Boolean> = repository.monitoredApps
-        .map { false }
+    val isMonitoredAppsLoading: StateFlow<Boolean> = monitoredAppsState
+        .map { it == null }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     // Watched SAF folders, Ignored chats & Vault settings
@@ -438,31 +447,53 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun addWatchedSafFolder(treeUri: Uri) {
-        viewModelScope.launch {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            runCatching {
-                app.contentResolver.takePersistableUriPermission(treeUri, flags)
-            }
-            val treeUriString = treeUri.toString()
-            val doc = DocumentFile.fromTreeUri(app, treeUri)
-            val rawName = doc?.name?.takeIf { it.isNotBlank() }
-                ?: treeUri.lastPathSegment?.substringAfterLast(':')
-                ?: "Selected folder"
-            val displayName = SafFolderPathHelper.formatFriendlyFolderName(treeUriString, rawName)
-            repository.addWatchedFolder(treeUriString, displayName)
-            val isWeeklyLeaf = SafSyncLogic.isWeeklySubfolderName(rawName)
-            val isSmartWhatsApp = SafFolderPathHelper.isSmartWhatsAppRoot(treeUriString)
-            val addedMessage = when {
-                isWeeklyLeaf ->
-                    "Connected \"$displayName\" — tip: connect parent \"WhatsApp Voice Notes\" so new weeks auto-sync"
-                isSmartWhatsApp ->
-                    "Connected \"$displayName\" — scanning 6 chat folders (skipping Stickers & Sent)"
-                else ->
-                    "Connected \"$displayName\" — saved files will appear in Media"
-            }
-            showMessage(addedMessage)
-            scanSafFoldersNow(preserveExistingMessage = isWeeklyLeaf || isSmartWhatsApp)
+        viewModelScope.launch { connectWatchedSafFolder(treeUri) }
+    }
+
+    /**
+     * Onboarding media step: verify the pick first. Only a matching folder is added; a wrong
+     * one gets its persisted grant released (unless it is already watched) and nothing is added.
+     */
+    suspend fun connectFolderForStep(preset: PopularFolderPreset, pickedUri: Uri): MediaConnectResult =
+        FolderStepConnector.connect(
+            preset = preset,
+            pickedUri = pickedUri.toString(),
+            isAlreadyWatched = { uri -> watchedFolders.value.any { it.treeUri == uri } },
+            addFolder = { connectWatchedSafFolder(pickedUri) },
+            releaseGrant = {
+                runCatching {
+                    app.contentResolver.releasePersistableUriPermission(
+                        pickedUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            },
+        )
+
+    private suspend fun connectWatchedSafFolder(treeUri: Uri) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(treeUri, flags)
         }
+        val treeUriString = treeUri.toString()
+        val doc = DocumentFile.fromTreeUri(app, treeUri)
+        val rawName = doc?.name?.takeIf { it.isNotBlank() }
+            ?: treeUri.lastPathSegment?.substringAfterLast(':')
+            ?: "Selected folder"
+        val displayName = SafFolderPathHelper.formatFriendlyFolderName(treeUriString, rawName)
+        repository.addWatchedFolder(treeUriString, displayName)
+        val isWeeklyLeaf = SafSyncLogic.isWeeklySubfolderName(rawName)
+        val isSmartWhatsApp = SafFolderPathHelper.isSmartWhatsAppRoot(treeUriString)
+        val addedMessage = when {
+            isWeeklyLeaf ->
+                "Connected \"$displayName\" — tip: connect parent \"WhatsApp Voice Notes\" so new weeks auto-sync"
+            isSmartWhatsApp ->
+                "Connected \"$displayName\" — scanning 6 chat folders (skipping Stickers & Sent)"
+            else ->
+                "Connected \"$displayName\" — saved files will appear in Media"
+        }
+        showMessage(addedMessage)
+        scanSafFoldersNow(preserveExistingMessage = isWeeklyLeaf || isSmartWhatsApp)
     }
 
     fun toggleWatchedFolder(treeUri: String, enabled: Boolean) {
@@ -609,15 +640,21 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun dismissSetupBanner() {
+    fun dismissSetupItem(id: String) {
         viewModelScope.launch {
-            repository.preferences.setDismissedSetupBanner(true)
+            repository.preferences.dismissSetupItem(id)
         }
     }
 
     fun dismissFolderTipsBanner() {
         viewModelScope.launch {
             repository.preferences.setDismissedFolderTipsBanner(true)
+        }
+    }
+
+    fun saveOnboardingStep(step: OnboardingStep) {
+        viewModelScope.launch {
+            repository.preferences.setOnboardingStepId(step.id)
         }
     }
 
