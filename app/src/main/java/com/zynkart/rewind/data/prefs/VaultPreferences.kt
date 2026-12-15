@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -92,7 +93,8 @@ data class VaultSettings(
     val hasCompletedOnboarding: Boolean = false,
     val lastCleanupAt: Long = 0L,
     val safScanRules: SafScanRules = SafScanRules(),
-    val onboardingStepId: String? = null
+    val onboardingStepId: String? = null,
+    val dismissedSetupItemIds: Set<String> = emptySet()
 ) {
     companion object {
         const val RETENTION_FOREVER = -1
@@ -112,6 +114,7 @@ class VaultPreferences(private val context: Context) {
         val RETENTION_DAYS = intPreferencesKey("retention_days")
         val AUTO_SCAN_SAF = booleanPreferencesKey("auto_scan_saf_on_notification")
         val DISMISSED_SETUP = booleanPreferencesKey("dismissed_setup_banner")
+        val DISMISSED_SETUP_ITEMS = stringSetPreferencesKey("dismissed_setup_items")
         val DISMISSED_FOLDER_TIPS = booleanPreferencesKey("dismissed_folder_tips_banner")
         val COMPLETED_ONBOARDING = booleanPreferencesKey("completed_onboarding")
         val ONBOARDING_STEP = stringPreferencesKey("onboarding_step")
@@ -139,6 +142,7 @@ class VaultPreferences(private val context: Context) {
             retentionDays = prefs[Keys.RETENTION_DAYS] ?: 30,
             autoScanSafOnNotification = prefs[Keys.AUTO_SCAN_SAF] ?: true,
             hasDismissedSetupBanner = prefs[Keys.DISMISSED_SETUP] ?: false,
+            dismissedSetupItemIds = prefs[Keys.DISMISSED_SETUP_ITEMS].orEmpty(),
             hasDismissedFolderTipsBanner = prefs[Keys.DISMISSED_FOLDER_TIPS] ?: false,
             hasCompletedOnboarding = prefs[Keys.COMPLETED_ONBOARDING] ?: false,
             onboardingStepId = prefs[Keys.ONBOARDING_STEP],
@@ -189,6 +193,12 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setDismissedSetupBanner(dismissed: Boolean) {
         context.vaultDataStore.edit { it[Keys.DISMISSED_SETUP] = dismissed }
+    }
+
+    suspend fun dismissSetupItem(id: String) {
+        context.vaultDataStore.edit { prefs ->
+            prefs[Keys.DISMISSED_SETUP_ITEMS] = prefs[Keys.DISMISSED_SETUP_ITEMS].orEmpty() + id
+        }
     }
 
     suspend fun setDismissedFolderTipsBanner(dismissed: Boolean) {
