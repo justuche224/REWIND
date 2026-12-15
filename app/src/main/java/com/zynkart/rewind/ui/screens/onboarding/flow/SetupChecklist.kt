@@ -7,12 +7,32 @@ import com.zynkart.rewind.ui.components.SocialMediaFolderCatalog
 sealed interface SetupItem {
     val id: String
 
+    companion object {
+        /** Rebuilds an item from its [id], e.g. after the overlay that showed it was restored. */
+        fun fromId(
+            id: String,
+            catalog: List<PopularAppFolderGroup> = SocialMediaFolderCatalog.POPULAR_APPS,
+        ): SetupItem? = when {
+            id == AccessOff.id -> AccessOff
+            id == BatteryRestricted.id -> BatteryRestricted
+            id == NoAppsChosen.id -> NoAppsChosen
+            id.startsWith("media:") -> catalog.firstOrNull { "media:${it.appKey}" == id }
+                ?.let { MediaMissing(it.appKey, it.appName) }
+            else -> null
+        }
+    }
+
     data object AccessOff : SetupItem {
         override val id = "access"
     }
 
     data object BatteryRestricted : SetupItem {
         override val id = "battery"
+    }
+
+    /** No app is turned on in Pick apps, so Rewind saves nothing. */
+    data object NoAppsChosen : SetupItem {
+        override val id = "apps"
     }
 
     data class MediaMissing(val appKey: String, val appName: String) : SetupItem {
@@ -27,9 +47,14 @@ object SetupChecklist {
         enabledPackages: Set<String>,
         watchedFolders: List<WatchedFolderEntity>,
         dismissedIds: Set<String>,
+        appsLoaded: Boolean = true,
         catalog: List<PopularAppFolderGroup> = SocialMediaFolderCatalog.POPULAR_APPS
     ): List<SetupItem> = buildList {
         if (!hasAccess) add(SetupItem.AccessOff)
+        // Only once the app list is known, so a loading list never reads as "nothing chosen".
+        if (appsLoaded && enabledPackages.isEmpty() && SetupItem.NoAppsChosen.id !in dismissedIds) {
+            add(SetupItem.NoAppsChosen)
+        }
         if (!batteryUnrestricted && SetupItem.BatteryRestricted.id !in dismissedIds) {
             add(SetupItem.BatteryRestricted)
         }
@@ -49,9 +74,9 @@ object SetupChecklist {
 }
 
 /**
- * Which item the Chats card overlay shows. Once an item has been shown, the overlay stays on it
- * after the item is fixed, so its step can show "It worked" and the proof; it closes on the
- * step's own Continue or Not now. An item never seen (restored after process death) closes it.
+ * Which item the Chats card overlay shows. The overlay stays on its item after the item is fixed,
+ * so its step can show "It worked" and the proof; it closes on the step's own Continue or Not now.
+ * [shownItem] is the item rebuilt from the saved id; an id that names no item closes it.
  */
 object SetupOverlay {
     fun resolve(overlayId: String?, liveItems: List<SetupItem>, shownItem: SetupItem?): SetupItem? {

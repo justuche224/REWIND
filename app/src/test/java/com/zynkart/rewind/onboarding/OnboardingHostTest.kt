@@ -34,6 +34,7 @@ class OnboardingHostTest {
     private var exited = false
     private var finished = false
     private val saved = mutableListOf<String>()
+    private var accessOpened = 0
 
     private fun show(
         isReplay: Boolean = false,
@@ -46,7 +47,7 @@ class OnboardingHostTest {
                     isReplay = isReplay,
                     savedStepId = savedStepId,
                     state = state,
-                    actions = OnboardingActions(saveStep = { saved += it.id }),
+                    actions = OnboardingActions(saveStep = { saved += it.id }, openAccess = { accessOpened++ }),
                     onExitApp = { exited = true },
                     onFinished = { finished = true },
                 )
@@ -106,10 +107,36 @@ class OnboardingHostTest {
         composeRule.onNodeWithText("Turn on access").assertIsDisplayed()
     }
 
-    @Test fun doneWhenAllSetFinishes() {
+    @Test fun doneTurnOnAccessOpensTheGuidedAccessStep() {
+        show(savedStepId = "done", state = OnboardingUiState(hasNotificationAccess = false))
+        composeRule.onNodeWithText("Turn on access").performClick()
+        composeRule.onNodeWithText("Let Rewind see your chat notifications").assertIsDisplayed()
+        assertEquals(0, accessOpened)
+        composeRule.onNodeWithText("Not now").performClick()
+        composeRule.onNodeWithText("Almost there").assertIsDisplayed()
+    }
+
+    @Test fun doneWithNoAppsSaysSoAndOpensPickApps() {
         show(
             savedStepId = "done",
             state = OnboardingUiState(hasNotificationAccess = true, isBatteryUnrestricted = true),
+        )
+        composeRule.onNodeWithText("Almost there").assertIsDisplayed()
+        composeRule.onNodeWithText("Choose which chats to save").performClick()
+        composeRule.onNodeWithText("Which chats should Rewind save?").assertIsDisplayed()
+        pressBack()
+        composeRule.onNodeWithText("Almost there").assertIsDisplayed()
+        assertTrue(!exited)
+    }
+
+    @Test fun doneWhenAllSetFinishes() {
+        show(
+            savedStepId = "done",
+            state = OnboardingUiState(
+                hasNotificationAccess = true,
+                isBatteryUnrestricted = true,
+                monitoredApps = listOf(MonitoredAppEntity("com.example.chat", "Chat", isEnabled = true)),
+            ),
         )
         composeRule.onNodeWithText("You're all set").assertIsDisplayed()
         composeRule.onNodeWithText("Start using Rewind").performClick()
@@ -124,7 +151,7 @@ class OnboardingHostTest {
                     isReplay = false,
                     savedStepId = "media:whatsapp",
                     state = state,
-                    actions = OnboardingActions(saveStep = { saved += it.id }),
+                    actions = OnboardingActions(saveStep = { saved += it.id }, openAccess = { accessOpened++ }),
                     onExitApp = { exited = true },
                     onFinished = { finished = true },
                 )
