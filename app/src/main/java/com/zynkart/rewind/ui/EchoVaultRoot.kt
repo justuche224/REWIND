@@ -8,7 +8,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
@@ -100,6 +99,7 @@ import com.zynkart.rewind.ui.screens.MediaVaultScreen
 import com.zynkart.rewind.ui.screens.ThreadDetailScreen
 import com.zynkart.rewind.ui.screens.VaultSettingsScreen
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingScreen
+import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
 import com.zynkart.rewind.ui.theme.AmoledBlack
 import com.zynkart.rewind.ui.theme.OneUiBlue
 import com.zynkart.rewind.ui.theme.OneUiBlueContainer
@@ -935,22 +935,19 @@ private fun EmptyDetailPane(totalMessages: Int) {
 }
 
 private fun openSystemNotificationListenerSettings(context: Context) {
-    val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+    val intent = SystemSetupIntents.notificationAccess(context).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     runCatching { context.startActivity(intent) }
 }
 
 private fun openSystemBatterySettings(context: Context) {
-    val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+    val batteryIntent = SystemSetupIntents.battery(context).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     val opened = runCatching { context.startActivity(batteryIntent) }.isSuccess
     if (!opened) {
-        val fallback = Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.fromParts("package", context.packageName, null)
-        ).apply {
+        val fallback = SystemSetupIntents.batteryFallback(context).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(fallback) }
