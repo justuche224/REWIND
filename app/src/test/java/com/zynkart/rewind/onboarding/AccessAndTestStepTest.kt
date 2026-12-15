@@ -1,6 +1,7 @@
 package com.zynkart.rewind.onboarding
 
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -11,7 +12,6 @@ import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
 import com.zynkart.rewind.ui.theme.RewindTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +29,7 @@ class AccessAndTestStepTest {
     private var rebinds = 0
     private var postResult = true
     private var permissionResult = true
+    private var accessGranted = false
 
     private fun show(savedStepId: String, state: OnboardingUiState) {
         composeRule.setContent {
@@ -38,6 +39,8 @@ class AccessAndTestStepTest {
                     savedStepId = savedStepId,
                     state = state,
                     actions = OnboardingActions(
+                        openAccess = { accessGranted = true },
+                        isAccessGranted = { accessGranted },
                         requestPostNotifications = { onResult -> onResult(permissionResult) },
                         postTestNotification = { posts++; postResult },
                         cancelTestNotification = { cancels++ },
@@ -89,6 +92,29 @@ class AccessAndTestStepTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("It's working").assertIsDisplayed()
         composeRule.onNodeWithText("If you can read this in Rewind, it's saving your messages.").assertIsDisplayed()
-        assertTrue(cancels >= 1)
+        assertEquals(1, cancels)
+    }
+
+    @Test fun accessGrantedContinueLandsOnTestIt() {
+        show("access", OnboardingUiState(hasNotificationAccess = false))
+        composeRule.onNodeWithText("Open settings").performClick()
+        val scenario = composeRule.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.STARTED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("It worked").assertIsDisplayed()
+        composeRule.onNodeWithText("Continue").performClick()
+        composeRule.onNodeWithText("Send yourself a test").assertIsDisplayed()
+    }
+
+    @Test fun tryAgainAfterTimeoutPostsAgain() {
+        show("test", OnboardingUiState(hasNotificationAccess = true, hasPostNotificationPermission = true))
+        composeRule.mainClock.autoAdvance = false
+        composeRule.onNodeWithText("Send a test").performClick()
+        composeRule.mainClock.advanceTimeBy(10_500)
+        composeRule.onNodeWithText("Try again").performClick()
+        composeRule.mainClock.advanceTimeBy(100)
+        assertEquals(2, posts)
+        assertEquals(1, cancels)
     }
 }

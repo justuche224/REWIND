@@ -185,6 +185,7 @@ fun EchoVaultRoot(
     val appSearch by viewModel.appSearchQuery.collectAsStateWithLifecycle()
     val monitoredApps by viewModel.monitoredApps.collectAsStateWithLifecycle()
     val isMonitoredAppsLoading by viewModel.isMonitoredAppsLoading.collectAsStateWithLifecycle()
+    val monitoredAppsSnapshot by viewModel.monitoredAppsState.collectAsStateWithLifecycle()
     val watchedFolders by viewModel.watchedFolders.collectAsStateWithLifecycle()
     val ignoredConversations by viewModel.ignoredConversations.collectAsStateWithLifecycle()
     val loadedSettings by viewModel.loadedVaultSettings.collectAsStateWithLifecycle()
@@ -410,8 +411,8 @@ fun EchoVaultRoot(
                     isListenerConnected = isListenerConnected,
                     isBatteryUnrestricted = isBatteryUnrestricted,
                     hasPostNotificationPermission = hasPostNotificationPermission,
-                    monitoredApps = monitoredApps,
-                    isMonitoredAppsLoading = isMonitoredAppsLoading,
+                    monitoredApps = monitoredAppsSnapshot.orEmpty(),
+                    isMonitoredAppsLoading = monitoredAppsSnapshot == null,
                     watchedFolders = watchedFolders,
                     dismissedSetupItemIds = settings.dismissedSetupItemIds,
                 ),

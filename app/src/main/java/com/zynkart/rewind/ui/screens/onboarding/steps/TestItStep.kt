@@ -19,10 +19,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +55,12 @@ fun TestItStep(
     val scope = rememberCoroutineScope()
     val permissionNeeded = needsPostPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
+    // The test notification must not outlive the step.
+    val latestCancel by rememberUpdatedState(cancelTestNotification)
+    DisposableEffect(Unit) { onDispose { latestCancel() } }
+
     fun runTest() {
+        if (job != null) cancelTestNotification() // retry: clear the previous test first
         job?.cancel()
         job = scope.launch {
             val postedAt = System.currentTimeMillis()
