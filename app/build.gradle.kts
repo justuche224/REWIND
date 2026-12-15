@@ -10,7 +10,7 @@ plugins {
 
 android {
   namespace = "com.zynkart.rewind"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
     applicationId = "com.zynkart.rewind"
@@ -20,6 +20,18 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  flavorDimensions += "distribution"
+  productFlavors {
+    create("direct") {
+      dimension = "distribution"
+      buildConfigField("boolean", "HAS_BATTERY_DIALOG", "true")
+    }
+    create("play") {
+      dimension = "distribution"
+      buildConfigField("boolean", "HAS_BATTERY_DIALOG", "false")
+    }
   }
 
   // Release signing reads its keystore from env vars; debug uses the local debug.keystore.
@@ -130,6 +142,7 @@ dependencies {
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
+  testImplementation(libs.androidx.lifecycle.runtime.testing)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
