@@ -137,4 +137,24 @@ class OnboardingHostTest {
         composeRule.onNodeWithText("Get started").performClick()
         assertTrue(saved.isEmpty())
     }
+
+    @Test fun hostDoesNotBlankAfterLoad() {
+        var state by mutableStateOf(OnboardingUiState(isMonitoredAppsLoading = false))
+        composeRule.setContent {
+            RewindTheme {
+                OnboardingHost(
+                    isReplay = false,
+                    savedStepId = "apps",
+                    state = state,
+                    actions = OnboardingActions(),
+                    onExitApp = {},
+                    onFinished = {},
+                )
+            }
+        }
+        composeRule.onNodeWithText("Which chats should Rewind save?").assertIsDisplayed()
+        state = OnboardingUiState(isMonitoredAppsLoading = true)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Which chats should Rewind save?").assertIsDisplayed()
+    }
 }

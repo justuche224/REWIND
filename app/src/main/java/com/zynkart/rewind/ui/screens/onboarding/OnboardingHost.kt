@@ -86,10 +86,13 @@ fun OnboardingHost(
     testPing: StateFlow<Long?> = EchoNotificationListenerService.testPingAt,
 ) {
     // Restoring needs the real step list; media steps only exist once apps have loaded.
-    if (state.isMonitoredAppsLoading) {
+    // Latched: once a step has rendered, a later loading blip must not discard it.
+    var hasRendered by rememberSaveable { mutableStateOf(false) }
+    if (state.isMonitoredAppsLoading && !hasRendered) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {}
         return
     }
+    hasRendered = true
     OnboardingHostContent(isReplay, savedStepId, state, actions, onExitApp, onFinished, testPing)
 }
 
@@ -105,7 +108,9 @@ private fun OnboardingHostContent(
     testPing: StateFlow<Long?>,
 ) {
     val enabledPackages = state.monitoredApps.filter { it.isEnabled }.map { it.packageName }.toSet()
-    val steps = OnboardingFlow.steps(enabledPackages, state.hasNotificationAccess)
+    // Set when the Access step verified access, so TestIt stays valid even if state lags a frame.
+    var accessConfirmed by rememberSaveable { mutableStateOf(false) }
+    val steps = OnboardingFlow.steps(enabledPackages, state.hasNotificationAccess || accessConfirmed)
 
     var currentId by rememberSaveable {
         mutableStateOf(OnboardingFlow.restore(savedStepId.takeUnless { isReplay }, steps).id)
@@ -168,9 +173,8 @@ private fun OnboardingHostContent(
                     onResumeCheck = actions.requestRebind,
                     onNotNow = goNext,
                     onContinue = {
-                        // The list only grows to include TestIt once access is on; don't wait for state.
-                        val live = OnboardingFlow.steps(enabledPackages, accessGranted = true)
-                        currentId = OnboardingFlow.next(step, live).id
+                        accessConfirmed = true
+                        currentId = OnboardingStep.TestIt.id
                     },
                 )
                 OnboardingStep.TestIt -> TestItStep(

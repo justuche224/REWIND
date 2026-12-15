@@ -186,19 +186,16 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private val _appSearchQuery = MutableStateFlow("")
     val appSearchQuery: StateFlow<String> = _appSearchQuery.asStateFlow()
 
-    // One upstream for both, so loading=false is never observed before the list itself.
-    private val monitoredAppsOrNull: StateFlow<List<MonitoredAppEntity>?> = repository.monitoredApps
+    /** Null until the first emission, so list and loading can be read from one snapshot. */
+    val monitoredAppsState: StateFlow<List<MonitoredAppEntity>?> = repository.monitoredApps
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val monitoredApps: StateFlow<List<MonitoredAppEntity>> = monitoredAppsOrNull
+    val monitoredApps: StateFlow<List<MonitoredAppEntity>> = monitoredAppsState
         .map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Loading ends only once `monitoredApps` itself holds the loaded list (orEmpty keeps the instance),
-    // since the two stateIn collectors above are not guaranteed to update in lockstep.
-    val isMonitoredAppsLoading: StateFlow<Boolean> = combine(monitoredAppsOrNull, monitoredApps) { raw, apps ->
-        raw == null || apps !== raw
-    }
+    val isMonitoredAppsLoading: StateFlow<Boolean> = monitoredAppsState
+        .map { it == null }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     // Watched SAF folders, Ignored chats & Vault settings
