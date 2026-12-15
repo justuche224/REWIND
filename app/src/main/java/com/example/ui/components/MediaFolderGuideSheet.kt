@@ -652,7 +652,7 @@ fun MediaFolderGuideSheet(
 }
 
 @Composable
-private fun PopularAppSetupRow(
+fun PopularAppSetupRow(
     group: PopularAppFolderGroup,
     installedPackageName: String?,
     watchedFolders: List<WatchedFolderEntity>,
@@ -888,7 +888,7 @@ private fun PopularAppSetupRow(
 }
 
 @Composable
-private fun SubfolderPresetCard(
+fun SubfolderPresetCard(
     preset: PopularFolderPreset,
     coverage: PresetCoverageState,
     onEnable: () -> Unit,
@@ -1006,7 +1006,7 @@ private fun SubfolderPresetCard(
 }
 
 @Composable
-private fun TipItemCard(tip: MediaBackupTip) {
+fun TipItemCard(tip: MediaBackupTip) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = OneUiCard,

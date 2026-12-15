@@ -23,4 +23,13 @@
     <string name="empty_chats_subtitle">Incoming notifications from your selected apps will be grouped, deduplicated, and preserved here automatically.</string>
     <string name="empty_media_title">No media saved yet</string>
     <string name="empty_media_subtitle">Notification image previews appear here automatically. Connect a chat media folder to back up full photos, videos, and voice notes before deletion.</string>
+    <string name="onboarding_skip">Skip</string>
+    <string name="onboarding_close">Close</string>
+    <string name="onboarding_back">Back</string>
+    <string name="onboarding_get_started">Get Started</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_finish">Start Using Rewind</string>
+    <string name="onboarding_done">Done</string>
+    <string name="settings_replay_onboarding_title">Setup Guide &amp; Walkthrough</string>
+    <string name="settings_replay_onboarding_subtitle">Replay the 5-step setup for tips, permissions, tracked apps, and media folders</string>
 </resources>
