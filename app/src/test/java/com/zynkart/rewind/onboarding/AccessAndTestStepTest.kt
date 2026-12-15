@@ -107,6 +107,32 @@ class AccessAndTestStepTest {
         composeRule.onNodeWithText("Send yourself a test").assertIsDisplayed()
     }
 
+    @Test fun accessAlreadyOnOpensInSuccess() {
+        accessGranted = true
+        show("access", OnboardingUiState(hasNotificationAccess = true))
+        composeRule.onNodeWithText("It worked").assertIsDisplayed()
+        composeRule.onNodeWithText("Open settings").assertDoesNotExist()
+        composeRule.onNodeWithText("Continue").performClick()
+        composeRule.onNodeWithText("Send yourself a test").assertIsDisplayed()
+    }
+
+    @Test fun reenteringAccessClearsTheConfirmedLatch() {
+        show("access", OnboardingUiState(hasNotificationAccess = false))
+        composeRule.onNodeWithText("Open settings").performClick()
+        val scenario = composeRule.activityRule.scenario
+        scenario.moveToState(Lifecycle.State.STARTED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Continue").performClick()
+        composeRule.onNodeWithText("Send yourself a test").assertIsDisplayed()
+        // Access is revoked, then the user goes back to the Access step.
+        accessGranted = false
+        scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Not now").performClick()
+        composeRule.onNodeWithText("Which chats should Rewind save?").assertIsDisplayed()
+    }
+
     @Test fun tryAgainAfterTimeoutPostsAgain() {
         show("test", OnboardingUiState(hasNotificationAccess = true, hasPostNotificationPermission = true))
         composeRule.mainClock.autoAdvance = false
