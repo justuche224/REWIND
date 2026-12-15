@@ -648,6 +648,12 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun dismissSetupItem(id: String) {
+        viewModelScope.launch {
+            repository.preferences.dismissSetupItem(id)
+        }
+    }
+
     fun dismissFolderTipsBanner() {
         viewModelScope.launch {
             repository.preferences.setDismissedFolderTipsBanner(true)

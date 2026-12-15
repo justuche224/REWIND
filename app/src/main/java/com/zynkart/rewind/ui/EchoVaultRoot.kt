@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,8 +67,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,6 +76,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -102,10 +104,15 @@ import com.zynkart.rewind.ui.screens.MediaVaultScreen
 import com.zynkart.rewind.ui.screens.ThreadDetailScreen
 import com.zynkart.rewind.ui.screens.VaultSettingsScreen
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingActions
-import com.zynkart.rewind.ui.screens.onboarding.flow.MediaFolderProbe
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingHost
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
+import com.zynkart.rewind.ui.screens.onboarding.flow.MediaFolderProbe
+import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
+import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
 import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
+import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
+import com.zynkart.rewind.ui.screens.onboarding.steps.ConnectMediaStep
+import com.zynkart.rewind.ui.screens.onboarding.steps.KeepRunningStep
 import com.zynkart.rewind.ui.theme.AmoledBlack
 import com.zynkart.rewind.ui.theme.OneUiBlue
 import com.zynkart.rewind.ui.theme.OneUiBlueContainer
@@ -402,6 +409,52 @@ fun EchoVaultRoot(
         }
     }
 
+    val onboardingActions = OnboardingActions(
+        openAccess = openNotificationSettings,
+        openBattery = openBatterySettings,
+        requestPostNotifications = { onResult ->
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                VaultAlertNotifier.hasNotificationPermission(context)
+            ) {
+                viewModel.setAlertOnDeleteOrEdit(true)
+                onResult(true)
+            } else {
+                pendingPostNotificationResult[0] = onResult
+                viewModel.markExternalLauncherStarted()
+                postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        },
+        toggleApp = viewModel::setAppMonitored,
+        enableApps = { pkgs ->
+            viewModel.setAppsMonitored(pkgs, true)
+            viewModel.showMessage("Enabled ${pkgs.size} messaging app(s)")
+        },
+        refreshApps = viewModel::refreshInstalledApps,
+        pickFolderAtPreset = pickSafFolderAtPreset,
+        pickFolderForStep = pickFolderForStep,
+        connectFolder = viewModel::connectFolderForStep,
+        probeFolder = { uri -> MediaFolderProbe.probe(context, uri) },
+        saveStep = viewModel::saveOnboardingStep,
+        isAccessGranted = { EchoNotificationListenerService.isNotificationAccessGranted(context) },
+        isBatteryUnrestricted = {
+            runCatching {
+                (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                    ?.isIgnoringBatteryOptimizations(context.packageName) ?: false
+            }.getOrDefault(false)
+        },
+        postTestNotification = { OnboardingTestNotification.post(context) },
+        cancelTestNotification = { OnboardingTestNotification.cancel(context) },
+        requestRebind = { EchoNotificationListenerService.requestRebindIfPermitted(context) },
+    )
+    var setupOverlayId by rememberSaveable { mutableStateOf<String?>(null) }
+    val setupItems = SetupChecklist.compute(
+        hasAccess = hasNotificationAccess,
+        batteryUnrestricted = isBatteryUnrestricted,
+        enabledPackages = monitoredApps.filter { it.isEnabled }.map { it.packageName }.toSet(),
+        watchedFolders = watchedFolders,
+        dismissedIds = settings.dismissedSetupItemIds,
+    )
+
     if (showOnboarding) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -429,43 +482,7 @@ fun EchoVaultRoot(
                     watchedFolders = watchedFolders,
                     dismissedSetupItemIds = settings.dismissedSetupItemIds,
                 ),
-                actions = OnboardingActions(
-                    openAccess = openNotificationSettings,
-                    openBattery = openBatterySettings,
-                    requestPostNotifications = { onResult ->
-                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                            VaultAlertNotifier.hasNotificationPermission(context)
-                        ) {
-                            viewModel.setAlertOnDeleteOrEdit(true)
-                            onResult(true)
-                        } else {
-                            pendingPostNotificationResult[0] = onResult
-                            viewModel.markExternalLauncherStarted()
-                            postNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    },
-                    toggleApp = viewModel::setAppMonitored,
-                    enableApps = { pkgs ->
-                        viewModel.setAppsMonitored(pkgs, true)
-                        viewModel.showMessage("Enabled ${pkgs.size} messaging app(s)")
-                    },
-                    refreshApps = viewModel::refreshInstalledApps,
-                    pickFolderAtPreset = pickSafFolderAtPreset,
-                    pickFolderForStep = pickFolderForStep,
-                    connectFolder = viewModel::connectFolderForStep,
-                    probeFolder = { uri -> MediaFolderProbe.probe(context, uri) },
-                    saveStep = viewModel::saveOnboardingStep,
-                    isAccessGranted = { EchoNotificationListenerService.isNotificationAccessGranted(context) },
-                    isBatteryUnrestricted = {
-                        runCatching {
-                            (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)
-                                ?.isIgnoringBatteryOptimizations(context.packageName) ?: false
-                        }.getOrDefault(false)
-                    },
-                    postTestNotification = { OnboardingTestNotification.post(context) },
-                    cancelTestNotification = { OnboardingTestNotification.cancel(context) },
-                    requestRebind = { EchoNotificationListenerService.requestRebindIfPermitted(context) },
-                ),
+                actions = onboardingActions,
                 onExitApp = { (context as? Activity)?.finish() },
                 onFinished = {
                     if (!settings.hasCompletedOnboarding) {
@@ -603,7 +620,7 @@ fun EchoVaultRoot(
                                         isListenerConnected = isListenerConnected,
                                         isBatteryUnrestricted = isBatteryUnrestricted,
                                         watchedFolderCount = watchedFolders.size,
-                                        hasDismissedSetupBanner = settings.hasDismissedSetupBanner,
+                                        setupItems = setupItems,
                                         selectedConversationId = selectedTabletConversationId,
                                         onSearchChange = viewModel::updateChatSearch,
                                         onSelectFilter = viewModel::selectChatFilter,
@@ -624,7 +641,8 @@ fun EchoVaultRoot(
                                             if (!hasNotificationAccess) openNotificationSettings()
                                             else navigateTopLevel(Routes.VAULT)
                                         },
-                                        onDismissSetupBanner = viewModel::dismissSetupBanner,
+                                        onOpenSetupItem = { setupOverlayId = it.id },
+                                        onDismissSetupItem = { viewModel.dismissSetupItem(it.id) },
                                         modifier = Modifier
                                             .weight(0.42f)
                                             .fillMaxHeight()
@@ -692,7 +710,7 @@ fun EchoVaultRoot(
                                     isListenerConnected = isListenerConnected,
                                     isBatteryUnrestricted = isBatteryUnrestricted,
                                     watchedFolderCount = watchedFolders.size,
-                                    hasDismissedSetupBanner = settings.hasDismissedSetupBanner,
+                                    setupItems = setupItems,
                                     onSearchChange = viewModel::updateChatSearch,
                                     onSelectFilter = viewModel::selectChatFilter,
                                     onSelectApp = viewModel::selectAppFilter,
@@ -712,7 +730,8 @@ fun EchoVaultRoot(
                                         if (!hasNotificationAccess) openNotificationSettings()
                                         else navigateTopLevel(Routes.VAULT)
                                     },
-                                    onDismissSetupBanner = viewModel::dismissSetupBanner
+                                    onOpenSetupItem = { setupOverlayId = it.id },
+                                    onDismissSetupItem = { viewModel.dismissSetupItem(it.id) }
                                 )
                             }
                         }
@@ -840,6 +859,49 @@ fun EchoVaultRoot(
                                 onReplayOnboarding = { isReplayingOnboarding = true }
                             )
                         }
+                    }
+                }
+            }
+        }
+
+        val overlayItem = setupOverlayId?.let { id -> setupItems.firstOrNull { it.id == id } }
+        if (setupOverlayId != null && overlayItem == null) {
+            // The item was fixed or dismissed while open.
+            LaunchedEffect(Unit) { setupOverlayId = null }
+        }
+        if (overlayItem != null) {
+            val closeOverlay = { setupOverlayId = null }
+            BackHandler(onBack = closeOverlay)
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+                    when (overlayItem) {
+                        SetupItem.AccessOff -> AccessStep(
+                            isAccessGranted = onboardingActions.isAccessGranted,
+                            openAccess = onboardingActions.openAccess,
+                            onResumeCheck = onboardingActions.requestRebind,
+                            onNotNow = closeOverlay,
+                            onContinue = closeOverlay,
+                        )
+                        SetupItem.BatteryRestricted -> KeepRunningStep(
+                            isBatteryUnrestricted = {
+                                isBatteryUnrestricted || onboardingActions.isBatteryUnrestricted()
+                            },
+                            openBattery = onboardingActions.openBattery,
+                            onNotNow = closeOverlay,
+                            onContinue = closeOverlay,
+                        )
+                        is SetupItem.MediaMissing -> ConnectMediaStep(
+                            appKey = overlayItem.appKey,
+                            watchedFolders = watchedFolders,
+                            pickFolderForStep = onboardingActions.pickFolderForStep,
+                            connectFolder = onboardingActions.connectFolder,
+                            probeFolder = onboardingActions.probeFolder,
+                            onContinue = closeOverlay,
+                            onDoThisLater = closeOverlay,
+                        )
                     }
                 }
             }

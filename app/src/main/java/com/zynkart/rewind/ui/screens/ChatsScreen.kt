@@ -1,7 +1,6 @@
 package com.zynkart.rewind.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -77,6 +76,8 @@ import com.zynkart.rewind.data.local.ConversationEntity
 import com.zynkart.rewind.ui.ChatFilter
 import com.zynkart.rewind.ui.ChatsUiState
 import com.zynkart.rewind.ui.components.DeletedPill
+import com.zynkart.rewind.ui.components.FinishSetupCard
+import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
 import com.zynkart.rewind.ui.components.EditedPill
 import com.zynkart.rewind.ui.components.ListenerStatusPill
 import com.zynkart.rewind.ui.components.OneUiGroupCard
@@ -108,7 +109,7 @@ fun ChatsScreen(
     isListenerConnected: Boolean,
     isBatteryUnrestricted: Boolean,
     watchedFolderCount: Int,
-    hasDismissedSetupBanner: Boolean,
+    setupItems: List<SetupItem>,
     selectedConversationId: Long? = null,
     onSearchChange: (String) -> Unit,
     onSelectFilter: (ChatFilter) -> Unit,
@@ -124,7 +125,8 @@ fun ChatsScreen(
     onOpenBatterySettings: () -> Unit,
     onOpenAppsTab: () -> Unit,
     onStatusPillClick: () -> Unit,
-    onDismissSetupBanner: () -> Unit,
+    onOpenSetupItem: (SetupItem) -> Unit,
+    onDismissSetupItem: (SetupItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
@@ -338,117 +340,14 @@ fun ChatsScreen(
                 }
             }
         } else {
-            // Compact status warning if notification access was turned off after messages were saved
-            item(key = "paused_banner") {
-                AnimatedVisibility(visible = !hasNotificationAccess) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = DeletedContainer.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, DeletedCoral.copy(alpha = 0.45f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = null,
-                                tint = DeletedCoral,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Message capture is paused",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Turn on Notification Access to save new chats",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            TextButton(
-                                onClick = onOpenNotificationSettings,
-                                modifier = Modifier.testTag("setup_notification_access_button")
-                            ) {
-                                Text("Enable", color = DeletedCoral, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Compact 1-row dismissible tip when access is on but media folders / battery aren't set up
-            item(key = "optional_tip_banner") {
-                val showTip = hasNotificationAccess &&
-                    !hasDismissedSetupBanner &&
-                    (watchedFolderCount == 0 || !isBatteryUnrestricted)
-                AnimatedVisibility(visible = showTip) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = OneUiCard,
-                        border = BorderStroke(1.dp, OneUiDivider),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 12.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    if (watchedFolderCount == 0) onOpenMediaFolderGuide()
-                                    else onOpenBatterySettings()
-                                }
-                                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (watchedFolderCount == 0) Icons.Rounded.FolderCopy else Icons.Rounded.BatteryChargingFull,
-                                contentDescription = null,
-                                tint = if (watchedFolderCount == 0) MediaViolet else LiveEmerald,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (watchedFolderCount == 0) {
-                                        "Want full photo & video backups?"
-                                    } else {
-                                        "Keep Rewind awake in background"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (watchedFolderCount == 0) {
-                                        "Tap for a quick guide to connecting a chat media folder"
-                                    } else {
-                                        "Set battery to Unrestricted so Android won't pause capture"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            IconButton(
-                                onClick = onDismissSetupBanner,
-                                modifier = Modifier.testTag("dismiss_setup_card_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Dismiss tip",
-                                    tint = TextTertiary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
+            item(key = "finish_setup") {
+                if (setupItems.isNotEmpty()) {
+                    FinishSetupCard(
+                        items = setupItems,
+                        onOpen = onOpenSetupItem,
+                        onDismiss = onDismissSetupItem,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
                 }
             }
 
