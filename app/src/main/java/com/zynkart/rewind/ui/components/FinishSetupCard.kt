@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderCopy
@@ -25,6 +26,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.zynkart.rewind.R
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupItem
@@ -102,6 +105,7 @@ private fun SetupRow(item: SetupItem, onOpen: () -> Unit, onDismiss: () -> Unit)
         SetupItem.BatteryRestricted -> Icons.Rounded.BatteryChargingFull to "Keep Rewind running"
         is SetupItem.MediaMissing -> Icons.Rounded.FolderCopy to "Back up ${item.appName} photos and videos"
         SetupItem.AccessOff -> return
+        SetupItem.NoAppsChosen -> Icons.Rounded.Apps to stringResource(R.string.setup_choose_apps)
     }
     Surface(
         shape = RoundedCornerShape(16.dp),

@@ -28,6 +28,7 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.SetupOverlay
 import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.ConnectMediaStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.KeepRunningStep
+import com.zynkart.rewind.ui.screens.onboarding.steps.PickAppsStep
 
 /** Which setup item the Chats card has opened full-screen, if any. */
 @Stable
@@ -69,7 +70,7 @@ class SetupOverlayState(openId: String? = null) {
 fun rememberSetupOverlayState(): SetupOverlayState =
     rememberSaveable(saver = SetupOverlayState.Saver) { SetupOverlayState() }
 
-/** The guided step for one setup item, shared by the Chats card overlay. */
+/** The guided step for one setup item, shared by the Chats card overlay and the Done step. */
 @Composable
 fun SetupItemStep(
     item: SetupItem,
@@ -89,6 +90,11 @@ fun SetupItemStep(
             isBatteryUnrestricted = { state.isBatteryUnrestricted || actions.isBatteryUnrestricted() },
             openBattery = actions.openBattery,
             onNotNow = onClose,
+            onContinue = onClose,
+        )
+        SetupItem.NoAppsChosen -> PickAppsStep(
+            apps = state.monitoredApps,
+            toggleApp = actions.toggleApp,
             onContinue = onClose,
         )
         is SetupItem.MediaMissing -> ConnectMediaStep(

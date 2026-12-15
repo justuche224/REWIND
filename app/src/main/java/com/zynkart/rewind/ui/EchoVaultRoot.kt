@@ -493,9 +493,11 @@ fun EchoVaultRoot(
     val setupItems = SetupChecklist.compute(
         hasAccess = hasNotificationAccess,
         batteryUnrestricted = isBatteryUnrestricted,
-        enabledPackages = monitoredApps.filter { it.isEnabled }.map { it.packageName }.toSet(),
+        // From the same snapshot as appsLoaded, so a lagging copy never reads as "no apps".
+        enabledPackages = monitoredAppsSnapshot.orEmpty().filter { it.isEnabled }.map { it.packageName }.toSet(),
         watchedFolders = watchedFolders,
         dismissedIds = settings.dismissedSetupItemIds,
+        appsLoaded = monitoredAppsSnapshot != null,
     )
 
     if (showOnboarding) {
