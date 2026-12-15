@@ -88,7 +88,6 @@ data class VaultSettings(
     val alertOnDeleteOrEdit: Boolean = false,
     val retentionDays: Int = 30,
     val autoScanSafOnNotification: Boolean = true,
-    val hasDismissedSetupBanner: Boolean = false,
     val hasDismissedFolderTipsBanner: Boolean = false,
     val hasCompletedOnboarding: Boolean = false,
     val lastCleanupAt: Long = 0L,
@@ -113,7 +112,6 @@ class VaultPreferences(private val context: Context) {
         val ALERT_ON_DELETE_OR_EDIT = booleanPreferencesKey("alert_on_delete_or_edit")
         val RETENTION_DAYS = intPreferencesKey("retention_days")
         val AUTO_SCAN_SAF = booleanPreferencesKey("auto_scan_saf_on_notification")
-        val DISMISSED_SETUP = booleanPreferencesKey("dismissed_setup_banner")
         val DISMISSED_SETUP_ITEMS = stringSetPreferencesKey("dismissed_setup_items")
         val DISMISSED_FOLDER_TIPS = booleanPreferencesKey("dismissed_folder_tips_banner")
         val COMPLETED_ONBOARDING = booleanPreferencesKey("completed_onboarding")
@@ -141,7 +139,6 @@ class VaultPreferences(private val context: Context) {
             alertOnDeleteOrEdit = prefs[Keys.ALERT_ON_DELETE_OR_EDIT] ?: false,
             retentionDays = prefs[Keys.RETENTION_DAYS] ?: 30,
             autoScanSafOnNotification = prefs[Keys.AUTO_SCAN_SAF] ?: true,
-            hasDismissedSetupBanner = prefs[Keys.DISMISSED_SETUP] ?: false,
             dismissedSetupItemIds = prefs[Keys.DISMISSED_SETUP_ITEMS].orEmpty(),
             hasDismissedFolderTipsBanner = prefs[Keys.DISMISSED_FOLDER_TIPS] ?: false,
             hasCompletedOnboarding = prefs[Keys.COMPLETED_ONBOARDING] ?: false,
@@ -189,10 +186,6 @@ class VaultPreferences(private val context: Context) {
 
     suspend fun setAutoScanSafOnNotification(enabled: Boolean) {
         context.vaultDataStore.edit { it[Keys.AUTO_SCAN_SAF] = enabled }
-    }
-
-    suspend fun setDismissedSetupBanner(dismissed: Boolean) {
-        context.vaultDataStore.edit { it[Keys.DISMISSED_SETUP] = dismissed }
     }
 
     suspend fun dismissSetupItem(id: String) {

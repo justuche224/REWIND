@@ -86,7 +86,6 @@ import com.zynkart.rewind.ui.components.SectionLabel
 import com.zynkart.rewind.ui.components.VaultAvatar
 import com.zynkart.rewind.ui.components.VaultFormatters
 import com.zynkart.rewind.ui.components.rememberIs24HourFormat
-import com.zynkart.rewind.ui.theme.DeletedContainer
 import com.zynkart.rewind.ui.theme.DeletedCoral
 import com.zynkart.rewind.ui.theme.EditedAmber
 import com.zynkart.rewind.ui.theme.LiveContainer
