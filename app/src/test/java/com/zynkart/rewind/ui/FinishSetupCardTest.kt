@@ -58,4 +58,14 @@ class FinishSetupCardTest {
         composeRule.onNodeWithText("Back up WhatsApp photos and videos").performClick()
         assertEquals(media, opened)
     }
+
+    @Test fun noAppsRowOpensPickApps() {
+        var opened: SetupItem? = null
+        var dismissed: SetupItem? = null
+        show(listOf(SetupItem.NoAppsChosen), onOpen = { opened = it }, onDismiss = { dismissed = it })
+        composeRule.onNodeWithText("Choose which chats to save").performClick()
+        assertEquals(SetupItem.NoAppsChosen, opened)
+        composeRule.onNodeWithContentDescription("Dismiss").performClick()
+        assertEquals(SetupItem.NoAppsChosen, dismissed)
+    }
 }

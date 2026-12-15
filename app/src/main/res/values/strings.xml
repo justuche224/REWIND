@@ -18,4 +18,6 @@
     <string name="test_permission_rationale">Rewind needs to show notifications to send you a test and quiet alerts.</string>
     <string name="battery_open_settings">Open battery settings</string>
     <string name="battery_list_caption">Scroll to Rewind, tap it, choose Unrestricted, then come back.</string>
+    <string name="setup_choose_apps">Choose which chats to save</string>
+    <string name="done_no_apps">No apps chosen, so Rewind won\'t save any chats yet.</string>
 </resources>
