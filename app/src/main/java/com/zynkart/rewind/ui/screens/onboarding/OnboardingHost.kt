@@ -1,5 +1,6 @@
 package com.zynkart.rewind.ui.screens.onboarding
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -38,13 +39,16 @@ import com.zynkart.rewind.data.local.MonitoredAppEntity
 import com.zynkart.rewind.data.local.WatchedFolderEntity
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.ui.components.PopularFolderPreset
-import com.zynkart.rewind.ui.components.SocialMediaFolderCatalog
+import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
+import com.zynkart.rewind.ui.screens.onboarding.flow.MediaProbeResult
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingFlow
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.ui.screens.onboarding.flow.SetupChecklist
 import com.zynkart.rewind.ui.screens.onboarding.guided.isReduceMotionEnabled
 import com.zynkart.rewind.ui.screens.onboarding.steps.AccessStep
+import com.zynkart.rewind.ui.screens.onboarding.steps.ConnectMediaStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.DoneStep
+import com.zynkart.rewind.ui.screens.onboarding.steps.PickAppsStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.TestItStep
 import com.zynkart.rewind.ui.screens.onboarding.steps.WelcomeStep
 
@@ -67,6 +71,11 @@ class OnboardingActions(
     val enableApps: (Collection<String>) -> Unit = {},
     val refreshApps: () -> Unit = {},
     val pickFolderAtPreset: (PopularFolderPreset) -> Unit = {},
+    val pickFolderForStep: (PopularFolderPreset, onResult: (Uri?) -> Unit) -> Unit = { _, onResult -> onResult(null) },
+    val connectFolder: suspend (PopularFolderPreset, Uri) -> MediaConnectResult =
+        { _, _ -> MediaConnectResult.WrongFolder("that folder", "") },
+    val probeFolder: suspend (Uri) -> MediaProbeResult =
+        { MediaProbeResult(mediaCount = 0, latestMediaUri = null, countIsCapped = false, readFailed = true) },
     val saveStep: (OnboardingStep) -> Unit = {},
     val isAccessGranted: () -> Boolean = { false },
     val postTestNotification: () -> Boolean = { false },
@@ -186,12 +195,20 @@ private fun OnboardingHostContent(
                     testPing = testPing,
                     onContinue = goNext,
                 )
-                OnboardingStep.PickApps -> PlaceholderStep("Which chats should Rewind save?", goNext)
-                is OnboardingStep.ConnectMedia -> {
-                    val appName = SocialMediaFolderCatalog.POPULAR_APPS
-                        .firstOrNull { it.appKey == step.appKey }?.appName ?: step.appKey
-                    PlaceholderStep("Back up $appName photos and videos", goNext)
-                }
+                OnboardingStep.PickApps -> PickAppsStep(
+                    apps = state.monitoredApps,
+                    toggleApp = actions.toggleApp,
+                    onContinue = goNext,
+                )
+                is OnboardingStep.ConnectMedia -> ConnectMediaStep(
+                    appKey = step.appKey,
+                    watchedFolders = state.watchedFolders,
+                    pickFolderForStep = actions.pickFolderForStep,
+                    connectFolder = actions.connectFolder,
+                    probeFolder = actions.probeFolder,
+                    onContinue = goNext,
+                    onDoThisLater = goNext,
+                )
                 OnboardingStep.KeepRunning -> PlaceholderStep("Keep it running", goNext)
             }
         }

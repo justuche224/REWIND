@@ -101,6 +101,7 @@ import com.zynkart.rewind.ui.screens.MediaVaultScreen
 import com.zynkart.rewind.ui.screens.ThreadDetailScreen
 import com.zynkart.rewind.ui.screens.VaultSettingsScreen
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingActions
+import com.zynkart.rewind.ui.screens.onboarding.flow.MediaFolderProbe
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingHost
 import com.zynkart.rewind.ui.screens.onboarding.OnboardingUiState
 import com.zynkart.rewind.ui.screens.onboarding.flow.SystemSetupIntents
@@ -230,10 +231,15 @@ fun EchoVaultRoot(
         }
     }
 
+    val pendingFolderStepResult = remember { arrayOfNulls<(Uri?) -> Unit>(1) }
     val safFolderLauncher = rememberLauncherForActivityResult(
         contract = OpenDocumentTreeAtUriContract()
     ) { uri: Uri? ->
-        if (uri != null) {
+        val onboardingCallback = pendingFolderStepResult[0]
+        pendingFolderStepResult[0] = null
+        if (onboardingCallback != null) {
+            onboardingCallback(uri)
+        } else if (uri != null) {
             viewModel.addWatchedSafFolder(uri)
         }
     }
@@ -317,6 +323,12 @@ fun EchoVaultRoot(
         safFolderLauncher.launch(null)
     }
     val pickSafFolderAtPreset: (PopularFolderPreset) -> Unit = { preset ->
+        viewModel.markExternalLauncherStarted()
+        val initialUri = SafFolderPathHelper.buildInitialDocumentUri(preset.preferredRelativePath())
+        safFolderLauncher.launch(initialUri)
+    }
+    val pickFolderForStep: (PopularFolderPreset, (Uri?) -> Unit) -> Unit = { preset, onResult ->
+        pendingFolderStepResult[0] = onResult
         viewModel.markExternalLauncherStarted()
         val initialUri = SafFolderPathHelper.buildInitialDocumentUri(preset.preferredRelativePath())
         safFolderLauncher.launch(initialUri)
@@ -438,6 +450,9 @@ fun EchoVaultRoot(
                     },
                     refreshApps = viewModel::refreshInstalledApps,
                     pickFolderAtPreset = pickSafFolderAtPreset,
+                    pickFolderForStep = pickFolderForStep,
+                    connectFolder = viewModel::connectFolderForStep,
+                    probeFolder = { uri -> MediaFolderProbe.probe(context, uri) },
                     saveStep = viewModel::saveOnboardingStep,
                     isAccessGranted = { EchoNotificationListenerService.isNotificationAccessGranted(context) },
                     postTestNotification = { OnboardingTestNotification.post(context) },
