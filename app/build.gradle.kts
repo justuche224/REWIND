@@ -10,7 +10,7 @@ plugins {
 
 android {
   namespace = "com.zynkart.rewind"
-  compileSdk { version = release(36) { minorApiLevel = 1 } }
+  compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
     applicationId = "com.zynkart.rewind"
