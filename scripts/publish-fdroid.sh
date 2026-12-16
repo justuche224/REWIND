@@ -3,7 +3,8 @@
 #
 #   scripts/publish-fdroid.sh            build a direct release APK, add it, deploy
 #   scripts/publish-fdroid.sh --no-build use the APK already in app/build/outputs
-#   scripts/publish-fdroid.sh --dry-run  build the repo and site locally, don't deploy
+#   scripts/publish-fdroid.sh --site-only  redeploy the site pages only; the app and repo stay as published
+#   scripts/publish-fdroid.sh --dry-run  build the repo and site locally, don't deploy (combines with the others)
 #
 # Needs: fdroidserver in ~/.venvs/fdroidserver, the repo key at ~/keys/zynkart-fdroid-repo.jks
 # (password in Keychain service "zynkart-fdroid-repo"), and `npx wrangler login` done once.
@@ -15,12 +16,12 @@ FD=$ROOT/distribution/fdroid
 DIST=$ROOT/distribution/dist
 FDROID=${FDROID:-$HOME/.venvs/fdroidserver/bin/fdroid}
 
-
-BUILD=1 DEPLOY=1
+BUILD=1 DEPLOY=1 SITE_ONLY=0
 for a in "$@"; do
   case $a in
     --no-build) BUILD=0 ;;
     --dry-run) DEPLOY=0 ;;
+    --site-only) SITE_ONLY=1 BUILD=0 ;;
     *) echo "Unknown option: $a" >&2; exit 1 ;;
   esac
 done
@@ -31,6 +32,14 @@ if [[ -z "${JAVA_HOME:-}" && -d "/Applications/Android Studio.app/Contents/jbr/C
 fi
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 
+if (( SITE_ONLY )); then
+  # Reuse the signed repo from the last publish. A deploy replaces every file on the site, so
+  # going ahead without it would take the F-Droid repo offline.
+  [[ -f $FD/repo/entry.jar && -f $FD/repo/index-v2.json ]] || {
+    echo "No signed repo in $FD/repo. Run scripts/publish-fdroid.sh once (without --site-only) first." >&2
+    exit 1
+  }
+else
 (( BUILD )) && scripts/release.sh apk
 APK=$ROOT/app/build/outputs/apk/direct/release/app-direct-release.apk
 [[ -f $APK ]] || { echo "No APK at $APK" >&2; exit 1; }
@@ -49,6 +58,7 @@ FDROID_KEYSTORE_PASS="$(security find-generic-password -s zynkart-fdroid-repo -w
 export FDROID_KEYSTORE_PASS
 (cd "$FD" && "$FDROID" update --pretty)
 unset FDROID_KEYSTORE_PASS
+fi
 # The repo fingerprint is the SHA-256 of the index signing certificate (public, safe to embed).
 FINGERPRINT=$("$JAVA_HOME/bin/keytool" -printcert -jarfile "$FD/repo/entry.jar" 2>/dev/null | sed -n 's/.*SHA256: //p' | tr -d ':')
 [[ ${#FINGERPRINT} == 64 ]] || { echo "Could not read the repo fingerprint" >&2; exit 1; }
