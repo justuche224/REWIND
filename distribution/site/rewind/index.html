@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Install Rewind · Zynkart Labs</title>
+<meta name="description" content="Rewind keeps a private copy of your chat notifications, so deleted and edited messages stay readable.">
+<meta name="theme-color" content="#0b0b0e">
+<link rel="icon" href="/rewind/icon.png">
+<style>
+  :root { --bg:#0b0b0e; --card:#141418; --line:#282833; --text:#f2f4f8; --muted:#a3a7b3; --accent:#4fd8d0; --on-accent:#00302d; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:560px; margin:0 auto; padding:40px 20px 64px; }
+  header { display:flex; gap:16px; align-items:center; }
+  header img { width:72px; height:72px; border-radius:18px; }
+  h1 { font-size:28px; line-height:1.2; margin:0; }
+  .by { color:var(--muted); font-size:14px; margin:2px 0 0; }
+  .lede { font-size:20px; margin:28px 0 8px; }
+  .muted { color:var(--muted); }
+  h2 { font-size:18px; margin:40px 0 4px; }
+  ol { list-style:none; padding:0; margin:16px 0 0; display:grid; gap:12px; counter-reset:step; }
+  li { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; counter-increment:step; }
+  li h3 { margin:0 0 4px; font-size:17px; display:flex; gap:10px; align-items:center; }
+  li h3::before { content:counter(step); flex:none; width:28px; height:28px; border-radius:50%; background:var(--accent); color:var(--on-accent); font-size:15px; display:grid; place-items:center; }
+  li p { margin:4px 0 12px; color:var(--muted); }
+  .btn { display:inline-block; background:var(--accent); color:var(--on-accent); text-decoration:none; font-weight:600; padding:12px 20px; border-radius:999px; }
+  .btn.ghost { background:none; color:var(--accent); border:1px solid var(--line); }
+  button.btn { border:1px solid var(--line); font:inherit; font-weight:600; cursor:pointer; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; }
+  code { font:13px ui-monospace,Menlo,monospace; word-break:break-all; color:var(--muted); }
+  .qr { display:none; margin-top:12px; text-align:center; }
+  .qr img { width:220px; height:220px; background:#fff; padding:10px; border-radius:12px; }
+  @media (hover:hover) and (pointer:fine) { .qr { display:block; } }
+  footer { margin-top:40px; font-size:14px; color:var(--muted); }
+  a { color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/rewind/icon.png" alt="">
+    <div><h1>Rewind</h1><p class="by">by Zynkart Labs · Android 7 and newer</p></div>
+  </header>
+
+  <p class="lede">Never miss what they unsent.</p>
+  <p class="muted">Rewind keeps a private copy of your chat notifications, so deleted and edited messages stay readable. Everything stays on your phone. No accounts, no cloud.</p>
+
+  <h2>Install in 3 steps</h2>
+  <p class="muted">Rewind installs through F-Droid, a free app store. You only set this up once, and Rewind updates itself through F-Droid after that.</p>
+  <ol>
+    <li>
+      <h3>Get F-Droid</h3>
+      <p>Download it, open the file, and tap Install. If your phone asks, allow your browser to install apps.</p>
+      <a class="btn" href="https://f-droid.org/F-Droid.apk">Download F-Droid</a>
+    </li>
+    <li>
+      <h3>Add Zynkart Labs to F-Droid</h3>
+      <p>Tap the button, and F-Droid opens with our source ready to add. Tap Add.</p>
+      <div class="row">
+        <a class="btn" href="fdroidrepos://labs.zynkart.app/fdroid/repo?fingerprint=__FINGERPRINT__">Add to F-Droid</a>
+        <button class="btn ghost" id="copy" type="button">Copy link</button>
+      </div>
+      <p style="margin-top:12px">If the button does nothing: copy the link, open F-Droid, go to Settings › Repositories › +, and paste it.</p>
+      <code id="repo">https://labs.zynkart.app/fdroid/repo?fingerprint=__FINGERPRINT__</code>
+      <div class="qr"><p>On a computer? Scan this from F-Droid's add-repository screen.</p><img src="/rewind/repo-qr.png" alt="QR code for the Zynkart Labs F-Droid source"></div>
+    </li>
+    <li>
+      <h3>Install Rewind</h3>
+      <p>In F-Droid, open Rewind and tap Install. The first time, Android asks to let F-Droid install apps: turn it on, go back, and tap Install again.</p>
+      <p>If Google Play Protect offers to scan Rewind, tap Scan app, then Install.</p>
+    </li>
+  </ol>
+
+  <footer>
+    <p>Why not a direct download? Android blocks apps that read notifications when they're installed from a browser or chat app. Installing through an app store like F-Droid is the supported way. Rewind is coming to Google Play too.</p>
+    <p><a href="/">More from Zynkart Labs</a></p>
+  </footer>
+</main>
+<script>
+  document.getElementById('copy').addEventListener('click', async (e) => {
+    const text = document.getElementById('repo').textContent;
+    try { await navigator.clipboard.writeText(text); e.target.textContent = 'Copied'; }
+    catch { e.target.textContent = 'Select the link below'; }
+  });
+</script>
+</body>
+</html>

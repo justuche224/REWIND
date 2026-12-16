@@ -19,3 +19,12 @@ debug.keystore
 .android-preview/
 *.jks
 *.keystore
+
+# F-Droid repo output (rebuilt by scripts/publish-fdroid.sh)
+distribution/fdroid/repo/
+distribution/fdroid/archive/
+distribution/fdroid/tmp/
+distribution/fdroid/.fdroid*
+distribution/fdroid/keystore.p12
+distribution/dist/
+.wrangler/

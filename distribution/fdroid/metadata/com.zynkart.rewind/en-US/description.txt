@@ -1,0 +1,9 @@
+Never miss what they unsent.
+
+Rewind keeps a private copy of your chat notifications, so deleted and edited messages stay readable.
+
+Everything stays on this phone. No accounts, no cloud.
+
+Works with WhatsApp, WhatsApp Business, Telegram, Instagram, Messenger, Messages and X. You choose which apps Rewind watches.
+
+Why Rewind asks for notification access: it reads the notifications your chat apps already show you, and saves them on your phone. That is how it can show a message after the sender deletes it. It only saves what arrives as a notification, so messages in a chat you have open, or a muted chat, are not captured.

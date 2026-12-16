@@ -1,0 +1,18 @@
+# F-Droid repo for Zynkart Labs, served at https://labs.zynkart.app/fdroid/repo
+# No secrets here: the keystore lives in ~/keys and its password in the macOS Keychain
+# (service "zynkart-fdroid-repo"); scripts/publish-fdroid.sh passes it in through env vars.
+repo_url: https://labs.zynkart.app/fdroid/repo
+repo_name: Zynkart Labs
+repo_icon: repo-icon.png
+repo_description: >-
+  Apps built and signed by Zynkart. Add this source once to install and update
+  every Zynkart Labs app.
+
+archive_older: 0
+make_current_version_link: false
+
+repo_keyalias: zynkart-labs
+keystore: ~/keys/zynkart-fdroid-repo.jks
+keystorepass: {env: FDROID_KEYSTORE_PASS}
+keypass: {env: FDROID_KEYSTORE_PASS}
+keydname: CN=Zynkart Labs, O=Zynkart
