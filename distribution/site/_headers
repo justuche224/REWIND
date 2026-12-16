@@ -1,0 +1,7 @@
+# F-Droid clients check these for updates; always revalidate.
+/fdroid/repo/entry.*
+  Cache-Control: no-cache
+/fdroid/repo/index*
+  Cache-Control: no-cache
+/fdroid/repo/*.apk
+  Content-Type: application/vnd.android.package-archive
