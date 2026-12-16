@@ -1,0 +1,14 @@
+// Zynkart Labs site + F-Droid repo: a static-assets Worker (Cloudflare's successor to Pages).
+// Deployed by scripts/publish-fdroid.sh; ./dist is assembled by that script.
+{
+  "name": "zynkart-labs",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none"
+  },
+  "routes": [{ "pattern": "labs.zynkart.app", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}
