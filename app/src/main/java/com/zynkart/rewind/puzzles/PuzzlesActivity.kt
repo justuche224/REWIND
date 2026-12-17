@@ -7,33 +7,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.zynkart.rewind.EchoVaultApp
 import com.zynkart.rewind.VaultActivity
 import com.zynkart.rewind.disguise.EXTRA_ENTRY_TOKEN
 import com.zynkart.rewind.disguise.EntryToken
 import com.zynkart.rewind.puzzles.g2048.Game2048Route
 import com.zynkart.rewind.puzzles.mines.Difficulty
+import com.zynkart.rewind.puzzles.mines.MinesRoute
 import kotlinx.coroutines.launch
 
 internal const val ROUTE_HOME = "home"
@@ -80,10 +70,7 @@ class PuzzlesActivity : ComponentActivity() {
                             onBack = { route = ROUTE_HOME },
                         )
                         ROUTE_2048 -> Game2048Route(store, haptics, onBack = { route = ROUTE_HOME })
-                        ROUTE_MINES -> GamePlaceholder(
-                            title = "Minesweeper",
-                            onBack = { route = ROUTE_HOME },
-                        )
+                        ROUTE_MINES -> MinesRoute(store, haptics, onBack = { route = ROUTE_HOME })
                         else -> PuzzlesHome(
                             best2048 = best2048,
                             minesEasyBestMs = minesBest[Difficulty.Easy],
@@ -100,16 +87,5 @@ class PuzzlesActivity : ComponentActivity() {
         startActivity(
             Intent(this, VaultActivity::class.java).putExtra(EXTRA_ENTRY_TOKEN, EntryToken.issue()),
         )
-    }
-}
-
-/** Stand-in until the game screens land. */
-@Composable
-private fun GamePlaceholder(title: String, onBack: () -> Unit) {
-    Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-        IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).padding(8.dp)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-        }
-        Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.align(Alignment.Center))
     }
 }
