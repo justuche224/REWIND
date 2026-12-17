@@ -2,6 +2,7 @@ package com.zynkart.rewind.puzzles
 
 import android.app.ActivityManager
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,7 +18,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import com.zynkart.rewind.EchoVaultApp
+import com.zynkart.rewind.R
 import com.zynkart.rewind.VaultActivity
 import com.zynkart.rewind.disguise.EXTRA_ENTRY_TOKEN
 import com.zynkart.rewind.disguise.EntryToken
@@ -37,8 +41,8 @@ class PuzzlesActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        @Suppress("DEPRECATION") // the label-only constructor is the only one that works on API 24-27
-        setTaskDescription(ActivityManager.TaskDescription("Puzzles"))
+        @Suppress("DEPRECATION") // the label/bitmap constructor is the only one that works on API 24-27
+        setTaskDescription(ActivityManager.TaskDescription(getString(R.string.puzzles_name), puzzlesIcon()))
         enableEdgeToEdge()
         val prefs = (application as EchoVaultApp).disguisePreferences
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: ""
@@ -82,6 +86,9 @@ class PuzzlesActivity : ComponentActivity() {
             }
         }
     }
+
+    private fun puzzlesIcon(): Bitmap? =
+        runCatching { ContextCompat.getDrawable(this, R.mipmap.ic_puzzles)?.toBitmap() }.getOrNull()
 
     private fun openVault() {
         startActivity(

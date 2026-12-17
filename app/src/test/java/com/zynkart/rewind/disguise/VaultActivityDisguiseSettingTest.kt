@@ -5,12 +5,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Looper
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ApplicationProvider
 import com.zynkart.rewind.EchoVaultApp
 import com.zynkart.rewind.VaultActivity
 import com.zynkart.rewind.puzzles.PuzzlesActivity
 import com.zynkart.rewind.ui.EchoVaultViewModel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,6 +31,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
+import java.io.IOException
 import java.time.Duration
 
 /** VaultActivity's part of the disguise setting: opening the game after turn-on, and lock-guarded prompts. */
@@ -170,5 +175,70 @@ class VaultActivityGuardedPromptTest : VaultActivityDisguiseHarness() {
 
         assertTrue(controller.get().isFinishing)
         assertEquals(PuzzlesActivity::class.java.name, shadowOf(app).nextStartedActivity?.component?.className)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = VaultTestApp::class)
+class VaultActivityTurnOffTest : VaultActivityDisguiseHarness() {
+    /** The game was the task root; after turn-off, Back must not land in the now-hidden game. */
+    @Test fun turnOffRestartsTheArchiveAsTaskRoot() {
+        val controller = grantedController(disguised = true)
+
+        controller.get().vm().turnOffDisguise()
+        awaitUntil { shadowOf(app).peekNextStartedActivity() != null }
+
+        val next = shadowOf(app).nextStartedActivity
+        assertEquals(VaultActivity::class.java.name, next.component?.className)
+        assertTrue(next.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
+        assertTrue(next.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        assertFalse(next.hasExtra(EXTRA_ENTRY_TOKEN))
+        assertTrue(controller.get().isFinishing)
+        assertFalse(runBlocking { app.disguisePreferences.isEnabled() })
+    }
+}
+
+/** A disguise state that can't be read must not send a never-disguised user to a game with no code. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = VaultTestApp::class)
+class VaultActivityDisguiseReadFailureTest : VaultActivityDisguiseHarness() {
+    private lateinit var realPrefs: DisguisePreferences
+
+    private object FailingStore : DataStore<Preferences> {
+        override val data: Flow<Preferences> = flow { throw IOException("disk") }
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+            throw IOException("disk")
+    }
+
+    @Before fun useFailingPrefs() {
+        realPrefs = app.disguisePreferences
+        app.disguisePreferences = DisguisePreferences(app, store = FailingStore)
+    }
+
+    @After fun restorePrefs() {
+        app.disguisePreferences = realPrefs
+    }
+
+    private fun launch(): ActivityController<VaultActivity> =
+        Robolectric.buildActivity(VaultActivity::class.java, Intent(app, VaultActivity::class.java)).setup()
+
+    @Test fun neverDisguisedUserGetsIn() {
+        val controller = launch()
+        awaitUntil { controller.get().vm().entryGate.value != EntryGate.Unknown }
+        assertEquals(EntryGate.Allowed, controller.get().vm().entryGate.value)
+        awaitUntil { controller.get().vm().isDisguised.value == false }
+        assertFalse(controller.get().isFinishing)
+    }
+
+    @Test fun puzzlesLauncherStillCountsAsDisguised() {
+        // The code was stored before reads began failing; also keeps the app's start-up reconcile
+        // (which may read either store) from switching the launcher back.
+        runBlocking { realPrefs.setCode("2468") }
+        LauncherSwitcher.apply(app, disguised = true)
+        val controller = launch()
+        awaitUntil { controller.get().vm().entryGate.value != EntryGate.Unknown }
+        assertEquals(EntryGate.Denied, controller.get().vm().entryGate.value)
+        awaitUntil { shadowOf(app).peekNextStartedActivity() != null }
+        assertEquals(PuzzlesActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
     }
 }

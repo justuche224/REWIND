@@ -35,9 +35,9 @@ sealed interface CodeCheck {
 /** Holds the code hash and wrong-attempt state. The disguise is on exactly when a hash is stored. */
 class DisguisePreferences(
     context: Context,
+    private val store: DataStore<Preferences> = context.applicationContext.disguiseDataStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val store = context.applicationContext.disguiseDataStore
     private val checkLock = Mutex()
 
     val isEnabledFlow: Flow<Boolean> = store.data.map { it[HASH] != null }
@@ -74,7 +74,11 @@ class DisguisePreferences(
         val prefs = store.data.first()
         val now = clock()
         val lockedUntil = prefs[LOCKOUT_UNTIL] ?: 0L
-        if (lockedUntil > now) return@withLock CodeCheck.LockedOut(lockedUntil)
+        // A lockout further ahead than the longest one was set under a clock that has since moved back;
+        // honouring it could lock the user out of their own archive for years, so it counts as expired.
+        if (lockedUntil > now && lockedUntil - now <= AttemptLimiter.MAX_MILLIS) {
+            return@withLock CodeCheck.LockedOut(lockedUntil)
+        }
 
         val hash = prefs[HASH]?.fromBase64()
         val salt = prefs[SALT]?.fromBase64()

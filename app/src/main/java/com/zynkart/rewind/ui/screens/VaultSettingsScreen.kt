@@ -245,16 +245,19 @@ fun VaultSettingsScreen(
                     tag = "settings_quiet_alerts_switch"
                 )
 
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+                // Setup posts a test notification that names Rewind, so it is off while disguised (or unknown).
+                if (isDisguised == false) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconTint = OneUiBlue,
-                    title = stringResource(R.string.settings_replay_onboarding_title),
-                    subtitle = stringResource(R.string.settings_replay_onboarding_subtitle),
-                    tag = "settings_replay_onboarding_row",
-                    onClick = onReplayOnboarding
-                )
+                    SettingsActionRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        iconTint = OneUiBlue,
+                        title = stringResource(R.string.settings_replay_onboarding_title),
+                        subtitle = stringResource(R.string.settings_replay_onboarding_subtitle),
+                        tag = "settings_replay_onboarding_row",
+                        onClick = onReplayOnboarding
+                    )
+                }
             }
         }
 

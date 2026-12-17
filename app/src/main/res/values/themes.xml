@@ -4,4 +4,10 @@
         <item name="android:windowBackground">#000000</item>
         <item name="android:colorBackground">#000000</item>
     </style>
+
+    <!-- The game's own window: never Rewind's black, so its splash and first frame look like the game. -->
+    <style name="Theme.Puzzles" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">#FAF6F0</item>
+        <item name="android:colorBackground">#FAF6F0</item>
+    </style>
 </resources>

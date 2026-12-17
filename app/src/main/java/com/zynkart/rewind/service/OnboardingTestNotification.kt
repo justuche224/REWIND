@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.zynkart.rewind.R
+import com.zynkart.rewind.disguise.LauncherSwitcher
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
@@ -15,7 +16,9 @@ object OnboardingTestNotification {
     const val TAG = "rewind_onboarding_test"
     const val NOTIFICATION_ID = 4711
 
+    /** Never posts while disguised: the notification and its channel name the real app. */
     fun post(context: Context): Boolean {
+        if (LauncherSwitcher.isPuzzlesLauncherEnabled(context)) return false
         if (!VaultAlertNotifier.hasNotificationPermission(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
         if (!manager.areNotificationsEnabled()) return false

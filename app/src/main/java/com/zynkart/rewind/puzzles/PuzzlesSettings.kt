@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zynkart.rewind.disguise.ChallengeCode
 import com.zynkart.rewind.disguise.CodeCheck
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 private const val MAX_CODE_LENGTH = 8
@@ -119,6 +120,11 @@ private fun ChallengeCodeSection(
                     is CodeCheck.Wrong -> error = "Invalid code"
                     is CodeCheck.LockedOut -> error = "Too many attempts, try again later"
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // e.g. the stored code can't be read: say no more than a wrong code would
+                error = "Invalid code"
             } finally {
                 busy = false
             }

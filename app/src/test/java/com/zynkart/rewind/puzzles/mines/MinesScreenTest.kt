@@ -1,5 +1,6 @@
 package com.zynkart.rewind.puzzles.mines
 
+import android.content.Context
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -117,7 +118,7 @@ class MinesScreenTest {
         assertTrue(revealed.isEmpty())
     }
 
-    private fun store() = GameStore(ApplicationProvider.getApplicationContext())
+    private fun store() = GameStore(ApplicationProvider.getApplicationContext<Context>())
 
     @Before fun wipe() = runBlocking { store().clearAll() }
 

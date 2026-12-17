@@ -352,12 +352,10 @@ fun EchoVaultRoot(
     }
 
     val openNotificationSettings = {
-        viewModel.markExternalLauncherStarted()
-        openSystemNotificationListenerSettings(context)
+        viewModel.openExternalScreen { SystemSetupIntents.openNotificationAccess(context) }
     }
     val openBatterySettings = {
-        viewModel.markExternalLauncherStarted()
-        openSystemBatterySettings(context)
+        viewModel.openExternalScreen { SystemSetupIntents.openBattery(context) }
     }
     val launchFolderPicker: (Uri?) -> Boolean = { initialUri ->
         val opened = runCatching { safFolderLauncher.launch(initialUri) }.isSuccess
@@ -1063,12 +1061,13 @@ private fun EmptyDetailPane(totalMessages: Int) {
     }
 }
 
-private fun openSystemNotificationListenerSettings(context: Context) {
-    SystemSetupIntents.openNotificationAccess(context)
-}
-
-private fun openSystemBatterySettings(context: Context) {
-    SystemSetupIntents.openBattery(context)
+/**
+ * Opens another app's screen as one of our own launches (marked first: the leave hint arrives during the
+ * start). If nothing opened, the mark is cleared, so a later Home press can't keep a disguised session alive.
+ */
+internal fun EchoVaultViewModel.openExternalScreen(open: () -> Boolean) {
+    markExternalLauncherStarted()
+    if (!open()) clearExternalLaunchPending()
 }
 
 /**

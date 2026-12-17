@@ -20,6 +20,7 @@ import com.zynkart.rewind.data.prefs.VaultSettings
 import com.zynkart.rewind.data.storage.VaultStorageStats
 import com.zynkart.rewind.disguise.DisguiseController
 import com.zynkart.rewind.disguise.EntryGate
+import com.zynkart.rewind.disguise.LauncherSwitcher
 import com.zynkart.rewind.disguise.VaultEntryGuard
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.service.VaultAlertNotifier
@@ -250,10 +251,10 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     /** What the entry decision learned: a valid token means disguised; otherwise the value the gate read. */
     private val _entryDisguisedHint = MutableStateFlow<Boolean?>(null)
 
-    /** Live disguise state; read errors count as disguised (fail closed) and are retried. */
+    /** Live disguise state; read errors fall back to [disguisedWhenUnreadable] and are retried. */
     private val storedDisguised: StateFlow<Boolean?> = app.disguisePreferences.isEnabledFlow
         .retryWhen { _, _ ->
-            emit(true)
+            emit(disguisedWhenUnreadable())
             delay(1_000)
             true
         }
@@ -283,7 +284,13 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
         viewModelScope.launch {
-            val disguised = runCatching { app.disguisePreferences.isEnabled() }.getOrDefault(true)
+            val disguised = try {
+                app.disguisePreferences.isEnabled()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                disguisedWhenUnreadable()
+            }
             _entryDisguisedHint.value = disguised
             // Re-read the grant: another entry may have been granted while this one was loading.
             if (VaultEntryGuard.allow(disguised, disguiseEntryGranted, tokenValid = false)) {
@@ -294,6 +301,12 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
     }
+
+    /**
+     * The stored state can't be read: the enabled Puzzles launcher still counts as disguised, but a user
+     * who never turned the disguise on must not be sent to a game whose code they never set.
+     */
+    private fun disguisedWhenUnreadable(): Boolean = LauncherSwitcher.isPuzzlesLauncherEnabled(app)
 
     /** A disguised session was stopped but kept alive for an external screen. */
     fun onDisguisedExemptStop(nowMs: Long) {
@@ -327,9 +340,14 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         showMessage("Code changed")
     }
 
+    private val _disguiseTurnedOff = Channel<Unit>(Channel.CONFLATED)
+
+    /** Fires once the disguise is fully off; the activity then restarts Rewind without the game below it. */
+    val disguiseTurnedOff: Flow<Unit> = _disguiseTurnedOff.receiveAsFlow()
+
     fun turnOffDisguise() = runDisguiseChange("Couldn't turn off the disguise") {
         disguiseController.turnOff()
-        showMessage("Disguise turned off")
+        _disguiseTurnedOff.trySend(Unit)
     }
 
     /** One change at a time; the code is never logged or kept past the call. */

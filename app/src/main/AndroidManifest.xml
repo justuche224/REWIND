@@ -44,8 +44,10 @@
         <activity
             android:name=".puzzles.PuzzlesActivity"
             android:exported="false"
+            android:icon="@mipmap/ic_puzzles"
             android:label="@string/puzzles_name"
-            android:theme="@style/Theme.Rewind" />
+            android:roundIcon="@mipmap/ic_puzzles"
+            android:theme="@style/Theme.Puzzles" />
 
         <activity-alias
             android:name=".PuzzlesLauncher"

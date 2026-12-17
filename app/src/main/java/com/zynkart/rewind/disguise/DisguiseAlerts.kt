@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
+import com.zynkart.rewind.service.OnboardingTestNotification
 
 /**
  * Channel swap and content for alerts posted while the puzzle-game disguise is on.
@@ -36,6 +37,8 @@ object DisguiseAlerts {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         if (disguised) {
             manager.deleteNotificationChannel(REAL_CHANNEL_ID)
+            // Its name says "Rewind"; it is recreated lazily if setup is replayed after turn-off.
+            manager.deleteNotificationChannel(OnboardingTestNotification.CHANNEL_ID)
             ensureChannel(context)
         } else {
             manager.deleteNotificationChannel(CHANNEL_ID)

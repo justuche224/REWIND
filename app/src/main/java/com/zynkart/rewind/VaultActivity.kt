@@ -43,6 +43,8 @@ import com.zynkart.rewind.ui.theme.EchoVaultTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
+private const val EXTRA_DISGUISE_TURNED_OFF = "com.zynkart.rewind.extra.DISGUISE_TURNED_OFF"
+
 class VaultActivity : FragmentActivity() {
 
     private val viewModel: EchoVaultViewModel by viewModels()
@@ -87,12 +89,19 @@ class VaultActivity : FragmentActivity() {
         lifecycleScope.launch {
             viewModel.disguiseTurnedOn.collect { openPuzzlesAsTaskRoot() }
         }
+        lifecycleScope.launch {
+            viewModel.disguiseTurnedOff.collect { openVaultAsTaskRoot() }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         biometricAvailable = BiometricLockHelper.canAuthenticate(this)
         handleNotificationDeepLink(intent)
+        if (intent?.getBooleanExtra(EXTRA_DISGUISE_TURNED_OFF, false) == true) {
+            intent.removeExtra(EXTRA_DISGUISE_TURNED_OFF)
+            viewModel.showMessage("Disguise turned off")
+        }
 
         setContent {
             val loadedSettings by viewModel.loadedVaultSettings.collectAsStateWithLifecycle()
@@ -339,6 +348,23 @@ class VaultActivity : FragmentActivity() {
             )
         }.isSuccess
         // After a successful CLEAR_TASK start the task belongs to the game: only finish this activity.
+        if (started) finish() else finishAndRemoveTask()
+    }
+
+    /**
+     * After turning the disguise off: the game was the task root, so Back would land in it. Restart Rewind
+     * as the task root (no token: it is no longer disguised). In the background, only drop the task.
+     */
+    private fun openVaultAsTaskRoot() {
+        if (isFinishing) return
+        val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val started = foreground && runCatching {
+            startActivity(
+                Intent(this, VaultActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                    .putExtra(EXTRA_DISGUISE_TURNED_OFF, true)
+            )
+        }.isSuccess
         if (started) finish() else finishAndRemoveTask()
     }
 

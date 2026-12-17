@@ -95,4 +95,20 @@ class DisguisePreferencesTest {
         (1..5).map { async(Dispatchers.Default) { prefs.check("0000") } }.awaitAll()
         assertEquals(CodeCheck.LockedOut(now + 30_000), prefs.check("2580"))
     }
+
+    @Test fun lockoutFromAFutureClockDoesNotStrandTheUser() = runBlocking {
+        prefs.setCode("2580")
+        val realNow = now
+        now += 10L * 365 * 24 * 60 * 60 * 1000 // clock set ten years ahead
+        failTimes(5)
+        now = realNow // clock corrected
+        assertEquals(CodeCheck.Correct, prefs.check("2580"))
+    }
+
+    @Test fun lockoutWithinTheMaximumStillHolds() = runBlocking {
+        prefs.setCode("2580")
+        failTimes(5)
+        now += 29_000
+        assertEquals(CodeCheck.LockedOut(now + 1_000), prefs.check("2580"))
+    }
 }

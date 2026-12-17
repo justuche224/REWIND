@@ -1,5 +1,6 @@
 package com.zynkart.rewind.puzzles.g2048
 
+import android.content.Context
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -106,7 +107,7 @@ class Game2048ScreenTest {
         assertTrue(moves.isEmpty())
     }
 
-    private fun store() = GameStore(ApplicationProvider.getApplicationContext())
+    private fun store() = GameStore(ApplicationProvider.getApplicationContext<Context>())
 
     @Before fun wipe() = runBlocking { store().clearAll() }
 

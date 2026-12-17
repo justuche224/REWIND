@@ -2,6 +2,7 @@ package com.zynkart.rewind
 
 import android.app.Application
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import com.zynkart.rewind.data.local.EchoVaultDatabase
 import com.zynkart.rewind.data.prefs.VaultPreferences
 import com.zynkart.rewind.data.repository.VaultRepository
@@ -24,7 +25,7 @@ open class EchoVaultApp : Application() {
     lateinit var preferences: VaultPreferences
         private set
     lateinit var disguisePreferences: DisguisePreferences
-        private set
+        @VisibleForTesting internal set
     lateinit var fileManager: VaultFileManager
         private set
     lateinit var repository: VaultRepository

@@ -1,6 +1,7 @@
 package com.zynkart.rewind.puzzles
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -56,6 +57,15 @@ class PuzzlesSettingsTest {
         type("1234")
         composeRule.onNodeWithText("Enter").performClick()
         composeRule.onNodeWithText("Invalid code").assertIsDisplayed()
+        assertEquals(0, unlocked)
+    }
+
+    @Test fun failedCheckShowsInvalidAndAllowsRetry() {
+        show { throw IllegalStateException("disk") }
+        type("1234")
+        composeRule.onNodeWithText("Enter").performClick()
+        composeRule.onNodeWithText("Invalid code").assertIsDisplayed()
+        composeRule.onNodeWithText("Enter").assertIsEnabled()
         assertEquals(0, unlocked)
     }
 

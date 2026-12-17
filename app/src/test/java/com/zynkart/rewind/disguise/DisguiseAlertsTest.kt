@@ -117,4 +117,22 @@ class DisguiseAlertsTest {
         DisguiseAlerts.cancelAllAlerts(ctx)
         assertEquals(0, nm.activeNotifications.size)
     }
+
+    @Test
+    fun disguisedChannelsNameNothingReal() {
+        nm.createNotificationChannel(
+            NotificationChannel("rewind_quiet_alerts", "Quiet", NotificationManager.IMPORTANCE_LOW)
+        )
+        nm.createNotificationChannel(
+            NotificationChannel("rewind_setup_test", "Rewind test", NotificationManager.IMPORTANCE_LOW)
+        )
+
+        DisguiseAlerts.applyChannels(ctx, disguised = true)
+
+        assertNull(nm.getNotificationChannel("rewind_setup_test"))
+        val banned = Regex("rewind|deleted|edited|message|archive|vault", RegexOption.IGNORE_CASE)
+        val names = nm.notificationChannels.map { it.name.toString() }
+        assertTrue(names.isNotEmpty())
+        assertFalse("found: $names", names.any { banned.containsMatchIn(it) })
+    }
 }
