@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.view.WindowManager
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -30,6 +32,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 /**
  * The real EchoVaultApp only crashes under Robolectric because WorkManager is not initialized;
@@ -54,6 +58,9 @@ class VaultEntryGuardTest {
         assertFalse(VaultEntryGuard.finishOnStop(true, true, false))
         assertFalse(VaultEntryGuard.finishOnStop(true, false, true))
         assertFalse(VaultEntryGuard.finishOnStop(false, false, false))
+        assertFalse(VaultEntryGuard.exemptReturnExpired(exemptStopAtMs = 0L, nowMs = 1_000_000L))
+        assertFalse(VaultEntryGuard.exemptReturnExpired(1_000L, 121_000L))
+        assertTrue(VaultEntryGuard.exemptReturnExpired(1_000L, 121_001L))
     }
 }
 
@@ -112,6 +119,16 @@ class VaultEntryGuardActivityTest {
         onActivity { loaded = it.vm().isDisguised.value == true }
         return loaded
     }
+
+    /** Number of composed nodes showing text; the splash has none, EchoVaultRoot always has some. */
+    private fun textNodeCount(): Int =
+        composeRule.onAllNodes(SemanticsMatcher("has text") { SemanticsProperties.Text in it.config })
+            .fetchSemanticsNodes(atLeastOneRootRequired = false).size
+
+    private fun disguisedGrantedController() =
+        Robolectric.buildActivity(VaultActivity::class.java, tokenIntent()).setup().also { c ->
+            awaitUntil { c.get().vm().entryGate.value == EntryGate.Allowed && c.get().vm().isDisguised.value == true }
+        }
 
     private fun assertRedirectedToPuzzles() {
         val next = shadowOf(app).nextStartedActivity
@@ -196,9 +213,73 @@ class VaultEntryGuardActivityTest {
         assertTrue(controller.get().isFinishing)
     }
 
+    @Test fun deniedLaunchNeverComposesTheVault() {
+        disguise()
+        val controller = Robolectric.buildActivity(VaultActivity::class.java, vaultIntent()).setup()
+        awaitUntil { controller.get().isFinishing }
+        // Denied is terminal and Allowed is the only way to EchoVaultRoot, so the gate history settles it.
+        assertEquals(EntryGate.Denied, controller.get().vm().entryGate.value)
+        assertFalse(controller.get().vm().disguiseEntryGranted)
+        assertEquals(0, textNodeCount())
+        assertRedirectedToPuzzles()
+    }
+
+    @Test fun deniedNewIntentRedirects() {
+        disguise()
+        val controller = Robolectric.buildActivity(VaultActivity::class.java, vaultIntent()).create()
+        controller.newIntent(vaultIntent().putExtra(VaultAlertNotifier.EXTRA_CONVERSATION_ID, 7L))
+        controller.start().resume()
+        awaitUntil { controller.get().isFinishing }
+        assertFalse(controller.get().vm().disguiseEntryGranted)
+        assertRedirectedToPuzzles()
+    }
+
+    @Test fun tokenLaunchIsSecureFromTheFirstFrame() {
+        disguise()
+        val controller = Robolectric.buildActivity(VaultActivity::class.java, tokenIntent()).create()
+        assertTrue(controller.get().isSecure())
+    }
+
+    @Test fun cancelledExternalScreenThenHomeFinishes() {
+        disguise()
+        val controller = disguisedGrantedController()
+        controller.get().vm().markExternalLauncherStarted()
+        controller.pause().resume() // chooser / permission dialog cancelled: paused only, never stopped
+        controller.pause().stop()
+        assertTrue(controller.get().isFinishing)
+    }
+
+    @Test fun homeWhileExternalLaunchPendingFinishes() {
+        disguise()
+        val controller = disguisedGrantedController()
+        controller.get().vm().markExternalLauncherStarted()
+        controller.userLeaving().pause().stop()
+        assertTrue(controller.get().isFinishing)
+    }
+
+    @Test fun externalScreenKeepsSessionOnlyForTheReturnWindow() {
+        disguise()
+        val controller = disguisedGrantedController()
+        controller.get().vm().markExternalLauncherStarted()
+        controller.pause().stop()
+        assertFalse(controller.get().isFinishing)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(60))
+        controller.restart().resume()
+        assertFalse(controller.get().isFinishing)
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        controller.get().vm().markExternalLauncherStarted()
+        controller.pause().stop()
+        assertFalse(controller.get().isFinishing)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(121))
+        controller.restart()
+        assertTrue(controller.get().isFinishing)
+        assertRedirectedToPuzzles()
+    }
+
     @Test fun notDisguisedNeedsNoToken() {
         ActivityScenario.launch<VaultActivity>(vaultIntent()).use { scenario ->
-            awaitUntil { scenario.gate() == EntryGate.Allowed }
+            awaitUntil { scenario.gate() == EntryGate.Allowed && textNodeCount() > 0 } // vault UI composed
             scenario.onActivity {
                 assertFalse(it.isFinishing)
                 assertFalse(it.isSecure())

@@ -4,10 +4,9 @@ import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.Drawable
-import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -47,12 +46,18 @@ class VaultActivity : FragmentActivity() {
     private var promptInFlight: Boolean = false
     private var unlockPromptInFlight: Boolean = false
     private var puzzlesTaskDescriptionShown: Boolean = false
+    private var userLeft: Boolean = false
     private var biometricAvailable by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Consume the single-use token before anything can suspend, then let the disguise state decide.
-        viewModel.requestEntry(consumeEntryToken(intent))
+        val tokenValid = consumeEntryToken(intent)
+        viewModel.requestEntry(tokenValid)
+        // A token only exists while disguised: make the very first frame secure.
+        if (tokenValid) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Until entry is decided, recents must not read "Rewind" (e.g. a stale alert tapped while disguised).
+        if (tokenValid || viewModel.entryGate.value != EntryGate.Allowed) showPuzzlesTaskDescription(true)
         lifecycleScope.launch {
             viewModel.entryGate.first { it == EntryGate.Denied }
             redirectToPuzzles()
@@ -73,7 +78,8 @@ class VaultActivity : FragmentActivity() {
             val isDisguised by viewModel.isDisguised.collectAsStateWithLifecycle()
             val canUseBiometrics = biometricAvailable
             val entryAllowed = entryGate == EntryGate.Allowed
-            val disguisedSession = entryAllowed && isDisguised == true
+            // Unknown counts as disguised (fail closed)
+            val disguisedSession = entryAllowed && isDisguised != false
 
             val settings = loadedSettings
             val mustLock = settings != null && (
@@ -92,8 +98,8 @@ class VaultActivity : FragmentActivity() {
             }
 
             // Recents must read "Puzzles" while disguised
-            LaunchedEffect(disguisedSession) {
-                showPuzzlesTaskDescription(disguisedSession)
+            LaunchedEffect(disguisedSession, entryAllowed) {
+                if (entryAllowed) showPuzzlesTaskDescription(disguisedSession)
             }
 
             // Evaluate lock once DataStore preferences finish loading and entry is granted (prevents cold-launch flash)
@@ -192,17 +198,38 @@ class VaultActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        viewModel.requestEntry(consumeEntryToken(intent))
+        val tokenValid = consumeEntryToken(intent)
+        viewModel.requestEntry(tokenValid)
+        if (tokenValid) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         handleNotificationDeepLink(intent)
     }
 
     override fun onStart() {
         super.onStart()
+        // A disguised session kept alive for an external screen must not be resumed much later without the code.
+        if (viewModel.consumeExpiredDisguisedReturn(SystemClock.elapsedRealtime()) && viewModel.isDisguised.value != false) {
+            redirectToPuzzles()
+            return
+        }
         biometricAvailable = BiometricLockHelper.canAuthenticate(this)
         viewModel.refreshSystemStatus()
         if (viewModel.entryGate.value == EntryGate.Allowed && viewModel.evaluateLockState(biometricAvailable)) {
             triggerBiometricPrompt()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Every return from an external screen passes through here (after onStart's lock evaluation),
+        // and nothing resumes between marking a launch and the pause it causes.
+        viewModel.clearExternalLaunchPending()
+        userLeft = false
+    }
+
+    /** Home / recents switch: the user is leaving, not opening one of our external screens. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        userLeft = true
     }
 
     override fun onStop() {
@@ -215,13 +242,13 @@ class VaultActivity : FragmentActivity() {
         if (!isChangingConfigurations) {
             viewModel.onAppBackgrounded()
         }
-        if (VaultEntryGuard.finishOnStop(
-                disguised = viewModel.isDisguised.value == true,
-                changingConfig = isChangingConfigurations,
-                externalLaunchPending = viewModel.isExternalLaunchPending() || credentialScreenOpen
-            )
-        ) {
+        val disguised = viewModel.isDisguised.value != false // unknown counts as disguised (fail closed)
+        val exempt = !userLeft && (viewModel.isExternalLaunchPending() || credentialScreenOpen)
+        userLeft = false
+        if (VaultEntryGuard.finishOnStop(disguised, isChangingConfigurations, exempt)) {
             finish()
+        } else if (disguised && !isChangingConfigurations) {
+            viewModel.onDisguisedExemptStop(SystemClock.elapsedRealtime())
         }
     }
 
@@ -253,19 +280,8 @@ class VaultActivity : FragmentActivity() {
         }
     }
 
-    private fun puzzlesIcon(): Bitmap? = runCatching {
-        val icon: Drawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.getDrawable(this, R.mipmap.ic_puzzles) // adaptive icon only exists from API 26
-        } else {
-            LayerDrawable(
-                arrayOf(
-                    ContextCompat.getDrawable(this, R.drawable.ic_puzzles_background),
-                    ContextCompat.getDrawable(this, R.drawable.ic_puzzles_foreground)
-                )
-            )
-        }
-        icon?.toBitmap()
-    }.getOrNull()
+    private fun puzzlesIcon(): Bitmap? =
+        runCatching { ContextCompat.getDrawable(this, R.mipmap.ic_puzzles)?.toBitmap() }.getOrNull()
 
     private fun handleNotificationDeepLink(intent: Intent?) {
         val convId = intent?.getLongExtra(VaultAlertNotifier.EXTRA_CONVERSATION_ID, -1L) ?: -1L

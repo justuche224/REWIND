@@ -3,8 +3,10 @@ package com.zynkart.rewind.disguise
 import android.content.Context
 import android.util.Base64
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -17,7 +19,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-private val Context.disguiseDataStore: DataStore<Preferences> by preferencesDataStore(name = "disguise_prefs")
+// A corrupt file must not lock the user out: corruption resets to "disguise off", the launcher
+// reverts to Rewind on next start, and the archive itself is untouched.
+private val Context.disguiseDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "disguise_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 sealed interface CodeCheck {
     object Correct : CodeCheck

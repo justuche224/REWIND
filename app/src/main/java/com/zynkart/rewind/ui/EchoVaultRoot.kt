@@ -357,7 +357,10 @@ fun EchoVaultRoot(
     }
     val launchFolderPicker: (Uri?) -> Boolean = { initialUri ->
         val opened = runCatching { safFolderLauncher.launch(initialUri) }.isSuccess
-        if (!opened) viewModel.showMessage("This phone can't open the folder picker")
+        if (!opened) {
+            viewModel.clearExternalLaunchPending()
+            viewModel.showMessage("This phone can't open the folder picker")
+        }
         opened
     }
     val pickSafFolder = {
@@ -378,6 +381,7 @@ fun EchoVaultRoot(
         val initialUri = SafFolderPathHelper.buildInitialDocumentUri(preset.preferredRelativePath())
         val opened = runCatching { safFolderLauncher.launch(initialUri) }.isSuccess
         if (!opened) {
+            viewModel.clearExternalLaunchPending()
             pendingFolderStepResult[0] = null
             pendingFolderStep = null
         }
@@ -427,7 +431,7 @@ fun EchoVaultRoot(
             viewModel.markExternalLauncherStarted()
             runCatching {
                 context.startActivity(Intent.createChooser(intent, "Share from Rewind"))
-            }
+            }.onFailure { viewModel.clearExternalLaunchPending() }
         } else {
             viewModel.showMessage("Unable to open file for sharing")
         }
@@ -444,6 +448,7 @@ fun EchoVaultRoot(
                 context.startActivity(Intent.createChooser(intent, "Open with"))
             }.isSuccess
             if (!opened) {
+                viewModel.clearExternalLaunchPending()
                 viewModel.showMessage("No app found to open this file")
             }
         } else {

@@ -36,7 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -244,23 +245,44 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private val _entryGate = MutableStateFlow(EntryGate.Unknown)
     val entryGate: StateFlow<EntryGate> = _entryGate.asStateFlow()
 
-    /** Live disguise state; null until loaded. A read failure counts as disguised (fail closed). */
-    val isDisguised: StateFlow<Boolean?> = app.disguisePreferences.isEnabledFlow
-        .catch { emit(true) }
+    /** What the entry decision learned: a valid token means disguised; otherwise the value the gate read. */
+    private val _entryDisguisedHint = MutableStateFlow<Boolean?>(null)
+
+    /** Live disguise state; read errors count as disguised (fail closed) and are retried. */
+    private val storedDisguised: StateFlow<Boolean?> = app.disguisePreferences.isEnabledFlow
+        .retryWhen { _, _ ->
+            emit(true)
+            delay(1_000)
+            true
+        }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * Disguise state for this session; null only before anything is known.
+     * Callers treat null as disguised (fail closed).
+     */
+    val isDisguised: StateFlow<Boolean?> = combine(storedDisguised, _entryDisguisedHint) { stored, hint ->
+        stored ?: hint
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private var disguisedExemptStopAt: Long = 0L
 
     /**
      * Called from onCreate/onNewIntent with the result of consuming the intent's entry token.
      * A valid token grants the session synchronously; otherwise the disguise state decides.
      */
     fun requestEntry(tokenValid: Boolean) {
-        if (tokenValid) disguiseEntryGranted = true
+        if (tokenValid) {
+            disguiseEntryGranted = true
+            if (_entryDisguisedHint.value == null) _entryDisguisedHint.value = true
+        }
         if (disguiseEntryGranted) {
             _entryGate.value = EntryGate.Allowed
             return
         }
         viewModelScope.launch {
             val disguised = runCatching { app.disguisePreferences.isEnabled() }.getOrDefault(true)
+            _entryDisguisedHint.value = disguised
             // Re-read the grant: another entry may have been granted while this one was loading.
             if (VaultEntryGuard.allow(disguised, disguiseEntryGranted, tokenValid = false)) {
                 disguiseEntryGranted = true
@@ -269,6 +291,18 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
                 _entryGate.value = EntryGate.Denied
             }
         }
+    }
+
+    /** A disguised session was stopped but kept alive for an external screen. */
+    fun onDisguisedExemptStop(nowMs: Long) {
+        disguisedExemptStopAt = nowMs
+    }
+
+    /** True (once) if the user returns to a kept-alive disguised session too late; see [VaultEntryGuard]. */
+    fun consumeExpiredDisguisedReturn(nowMs: Long): Boolean {
+        val stoppedAt = disguisedExemptStopAt
+        disguisedExemptStopAt = 0L
+        return VaultEntryGuard.exemptReturnExpired(stoppedAt, nowMs)
     }
 
     private val _storageStats = MutableStateFlow(VaultStorageStats())
@@ -334,6 +368,14 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** Whether we just sent the user to another app's screen; read-only, unlike [evaluateLockState]. */
     fun isExternalLaunchPending(): Boolean = suppressNextAutoLock
+
+    /**
+     * Called on every resume (after onStart's [evaluateLockState] has used the flag) and when a launch fails,
+     * so a cancelled chooser or dialog that only paused the activity can't leave the flag set.
+     */
+    fun clearExternalLaunchPending() {
+        suppressNextAutoLock = false
+    }
 
     fun onAppBackgrounded() {
         lastBackgroundedAt = System.currentTimeMillis()
