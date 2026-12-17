@@ -26,7 +26,7 @@ import com.zynkart.rewind.ui.screens.BiometricLockOverlay
 import com.zynkart.rewind.ui.theme.AmoledBlack
 import com.zynkart.rewind.ui.theme.EchoVaultTheme
 
-class MainActivity : FragmentActivity() {
+class VaultActivity : FragmentActivity() {
 
     private val viewModel: EchoVaultViewModel by viewModels()
     private var promptInFlight: Boolean = false

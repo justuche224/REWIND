@@ -11,7 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.zynkart.rewind.MainActivity
+import com.zynkart.rewind.VaultActivity
 import com.zynkart.rewind.R
 
 object VaultAlertNotifier {
@@ -33,7 +33,7 @@ object VaultAlertNotifier {
         if (!hasNotificationPermission(context)) return
         ensureChannel(context)
 
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
+        val launchIntent = Intent(context, VaultActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
