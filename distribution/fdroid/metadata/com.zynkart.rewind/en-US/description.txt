@@ -6,4 +6,6 @@ Everything stays on this phone. No accounts, no cloud.
 
 Works with WhatsApp, WhatsApp Business, Telegram, Instagram, Messenger, Messages and X. You choose which apps Rewind watches.
 
+Optional disguise as a puzzle game: switch it on in Settings and a secret code opens Rewind. It is off by default.
+
 Why Rewind asks for notification access: it reads the notifications your chat apps already show you, and saves them on your phone. That is how it can show a message after the sender deletes it. It only saves what arrives as a notification, so messages in a chat you have open, or a muted chat, are not captured.
