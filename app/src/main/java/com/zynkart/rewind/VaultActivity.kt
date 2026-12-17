@@ -28,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import com.zynkart.rewind.disguise.EXTRA_ENTRY_TOKEN
 import com.zynkart.rewind.disguise.EntryGate
 import com.zynkart.rewind.disguise.EntryToken
+import com.zynkart.rewind.disguise.LauncherSwitcher
 import com.zynkart.rewind.disguise.VaultEntryGuard
 import com.zynkart.rewind.puzzles.PuzzlesActivity
 import com.zynkart.rewind.security.BiometricLockHelper
@@ -57,7 +58,12 @@ class VaultActivity : FragmentActivity() {
         // A token only exists while disguised: make the very first frame secure.
         if (tokenValid) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         // Until entry is decided, recents must not read "Rewind" (e.g. a stale alert tapped while disguised).
-        if (tokenValid || viewModel.entryGate.value != EntryGate.Allowed) showPuzzlesTaskDescription(true)
+        // The enabled launcher alias is a synchronous stand-in for the disguise state.
+        if (tokenValid ||
+            (viewModel.entryGate.value != EntryGate.Allowed && LauncherSwitcher.isPuzzlesLauncherEnabled(this))
+        ) {
+            showPuzzlesTaskDescription(true)
+        }
         lifecycleScope.launch {
             viewModel.entryGate.first { it == EntryGate.Denied }
             redirectToPuzzles()
@@ -226,10 +232,14 @@ class VaultActivity : FragmentActivity() {
         userLeft = false
     }
 
-    /** Home / recents switch: the user is leaving, not opening one of our external screens. */
+    /**
+     * Home / recents switch. Android also sends this hint when we start an activity ourselves (no
+     * FLAG_ACTIVITY_NO_USER_ACTION), so ignore it while one of our launches or the unlock prompt is in flight:
+     * those are the exemptions, and onResume / failed launches clear them for a real Home press later.
+     */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        userLeft = true
+        if (!viewModel.isExternalLaunchPending() && !unlockPromptInFlight) userLeft = true
     }
 
     override fun onStop() {

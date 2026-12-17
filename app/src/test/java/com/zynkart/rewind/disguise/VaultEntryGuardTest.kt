@@ -249,12 +249,20 @@ class VaultEntryGuardActivityTest {
         assertTrue(controller.get().isFinishing)
     }
 
-    @Test fun homeWhileExternalLaunchPendingFinishes() {
+    @Test fun homeWithNoPendingLaunchFinishes() {
         disguise()
         val controller = disguisedGrantedController()
-        controller.get().vm().markExternalLauncherStarted()
         controller.userLeaving().pause().stop()
         assertTrue(controller.get().isFinishing)
+    }
+
+    @Test fun ownLaunchStaysAliveDespiteUserLeavingHint() {
+        disguise()
+        val controller = disguisedGrantedController()
+        // On devices, our own startActivity also delivers onUserLeaveHint before the pause.
+        controller.get().vm().markExternalLauncherStarted()
+        controller.userLeaving().pause().stop()
+        assertFalse(controller.get().isFinishing)
     }
 
     @Test fun externalScreenKeepsSessionOnlyForTheReturnWindow() {
