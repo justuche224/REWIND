@@ -1,7 +1,12 @@
 package com.zynkart.rewind
 
+import android.app.ActivityManager
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.LayerDrawable
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
@@ -16,8 +21,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.zynkart.rewind.disguise.EXTRA_ENTRY_TOKEN
+import com.zynkart.rewind.disguise.EntryGate
+import com.zynkart.rewind.disguise.EntryToken
+import com.zynkart.rewind.disguise.VaultEntryGuard
+import com.zynkart.rewind.puzzles.PuzzlesActivity
 import com.zynkart.rewind.security.BiometricLockHelper
 import com.zynkart.rewind.service.VaultAlertNotifier
 import com.zynkart.rewind.ui.EchoVaultRoot
@@ -25,15 +38,25 @@ import com.zynkart.rewind.ui.EchoVaultViewModel
 import com.zynkart.rewind.ui.screens.BiometricLockOverlay
 import com.zynkart.rewind.ui.theme.AmoledBlack
 import com.zynkart.rewind.ui.theme.EchoVaultTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class VaultActivity : FragmentActivity() {
 
     private val viewModel: EchoVaultViewModel by viewModels()
     private var promptInFlight: Boolean = false
+    private var unlockPromptInFlight: Boolean = false
+    private var puzzlesTaskDescriptionShown: Boolean = false
     private var biometricAvailable by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Consume the single-use token before anything can suspend, then let the disguise state decide.
+        viewModel.requestEntry(consumeEntryToken(intent))
+        lifecycleScope.launch {
+            viewModel.entryGate.first { it == EntryGate.Denied }
+            redirectToPuzzles()
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -46,7 +69,11 @@ class VaultActivity : FragmentActivity() {
             val isVaultLocked by viewModel.isVaultLocked.collectAsStateWithLifecycle()
             val hasUnlockedThisSession by viewModel.hasUnlockedThisSession.collectAsStateWithLifecycle()
             val lockErrorMessage by viewModel.lockErrorMessage.collectAsStateWithLifecycle()
+            val entryGate by viewModel.entryGate.collectAsStateWithLifecycle()
+            val isDisguised by viewModel.isDisguised.collectAsStateWithLifecycle()
             val canUseBiometrics = biometricAvailable
+            val entryAllowed = entryGate == EntryGate.Allowed
+            val disguisedSession = entryAllowed && isDisguised == true
 
             val settings = loadedSettings
             val mustLock = settings != null && (
@@ -54,9 +81,9 @@ class VaultActivity : FragmentActivity() {
                     (settings.biometricLockEnabled && !hasUnlockedThisSession && canUseBiometrics)
                 )
 
-            // Sync FLAG_SECURE window protection with user preference and effective lock state
-            LaunchedEffect(settings?.flagSecureEnabled, mustLock) {
-                val shouldSecure = (settings?.flagSecureEnabled == true) || mustLock
+            // Sync FLAG_SECURE window protection with user preference, effective lock state and disguise
+            LaunchedEffect(settings?.flagSecureEnabled, mustLock, disguisedSession) {
+                val shouldSecure = (settings?.flagSecureEnabled == true) || mustLock || disguisedSession
                 if (shouldSecure) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                 } else {
@@ -64,17 +91,23 @@ class VaultActivity : FragmentActivity() {
                 }
             }
 
-            // Evaluate lock once DataStore preferences finish loading (prevents cold-launch flash)
-            LaunchedEffect(settings?.biometricLockEnabled, canUseBiometrics) {
-                if (settings != null && viewModel.evaluateLockState(canUseBiometrics)) {
+            // Recents must read "Puzzles" while disguised
+            LaunchedEffect(disguisedSession) {
+                showPuzzlesTaskDescription(disguisedSession)
+            }
+
+            // Evaluate lock once DataStore preferences finish loading and entry is granted (prevents cold-launch flash)
+            LaunchedEffect(settings?.biometricLockEnabled, canUseBiometrics, entryAllowed) {
+                if (entryAllowed && settings != null && viewModel.evaluateLockState(canUseBiometrics)) {
                     triggerBiometricPrompt()
                 }
             }
 
             EchoVaultTheme {
                 when {
-                    settings == null -> {
-                        // Hold pitch-black AMOLED splash until preferences load so private chats never flash
+                    !entryAllowed || settings == null -> {
+                        // Hold pitch-black AMOLED splash until entry is granted and preferences load,
+                        // so private chats never flash (and never show at all to a disguised, ungranted launch)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -159,6 +192,7 @@ class VaultActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        viewModel.requestEntry(consumeEntryToken(intent))
         handleNotificationDeepLink(intent)
     }
 
@@ -166,18 +200,72 @@ class VaultActivity : FragmentActivity() {
         super.onStart()
         biometricAvailable = BiometricLockHelper.canAuthenticate(this)
         viewModel.refreshSystemStatus()
-        if (viewModel.evaluateLockState(biometricAvailable)) {
+        if (viewModel.entryGate.value == EntryGate.Allowed && viewModel.evaluateLockState(biometricAvailable)) {
             triggerBiometricPrompt()
         }
     }
 
     override fun onStop() {
         super.onStop()
+        // Below API 30 the PIN/pattern fallback of the unlock prompt is a separate activity that stops this one;
+        // finishing then would lose the result. The archive stays hidden behind the lock overlay meanwhile.
+        val credentialScreenOpen = unlockPromptInFlight && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
         promptInFlight = false
+        unlockPromptInFlight = false
         if (!isChangingConfigurations) {
             viewModel.onAppBackgrounded()
         }
+        if (VaultEntryGuard.finishOnStop(
+                disguised = viewModel.isDisguised.value == true,
+                changingConfig = isChangingConfigurations,
+                externalLaunchPending = viewModel.isExternalLaunchPending() || credentialScreenOpen
+            )
+        ) {
+            finish()
+        }
     }
+
+    /** Reads and strips the entry token; true only for the one live token PuzzlesActivity issued. */
+    private fun consumeEntryToken(intent: Intent?): Boolean {
+        val token = intent?.getStringExtra(EXTRA_ENTRY_TOKEN) ?: return false
+        intent.removeExtra(EXTRA_ENTRY_TOKEN)
+        return EntryToken.consume(token)
+    }
+
+    private fun redirectToPuzzles() {
+        if (isFinishing) return
+        startActivity(
+            Intent(this, PuzzlesActivity::class.java).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        )
+        finish()
+    }
+
+    @Suppress("DEPRECATION") // the label/bitmap constructor is the only one that works on API 24-27
+    private fun showPuzzlesTaskDescription(disguised: Boolean) {
+        if (disguised) {
+            setTaskDescription(ActivityManager.TaskDescription(getString(R.string.puzzles_name), puzzlesIcon()))
+            puzzlesTaskDescriptionShown = true
+        } else if (puzzlesTaskDescriptionShown) {
+            setTaskDescription(ActivityManager.TaskDescription(getString(R.string.app_name)))
+            puzzlesTaskDescriptionShown = false
+        }
+    }
+
+    private fun puzzlesIcon(): Bitmap? = runCatching {
+        val icon: Drawable? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.getDrawable(this, R.mipmap.ic_puzzles) // adaptive icon only exists from API 26
+        } else {
+            LayerDrawable(
+                arrayOf(
+                    ContextCompat.getDrawable(this, R.drawable.ic_puzzles_background),
+                    ContextCompat.getDrawable(this, R.drawable.ic_puzzles_foreground)
+                )
+            )
+        }
+        icon?.toBitmap()
+    }.getOrNull()
 
     private fun handleNotificationDeepLink(intent: Intent?) {
         val convId = intent?.getLongExtra(VaultAlertNotifier.EXTRA_CONVERSATION_ID, -1L) ?: -1L
@@ -213,15 +301,18 @@ class VaultActivity : FragmentActivity() {
     private fun triggerBiometricPrompt() {
         if (promptInFlight) return
         promptInFlight = true
+        unlockPromptInFlight = true
         viewModel.onVaultLockError(null)
         BiometricLockHelper.authenticate(
             activity = this,
             onSuccess = {
                 promptInFlight = false
+                unlockPromptInFlight = false
                 viewModel.onVaultUnlocked()
             },
             onFailure = { msg ->
                 promptInFlight = false
+                unlockPromptInFlight = false
                 viewModel.onVaultLockError(msg)
             }
         )

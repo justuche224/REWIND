@@ -18,6 +18,8 @@ import com.zynkart.rewind.data.local.WatchedFolderEntity
 import com.zynkart.rewind.data.prefs.SafScanRules
 import com.zynkart.rewind.data.prefs.VaultSettings
 import com.zynkart.rewind.data.storage.VaultStorageStats
+import com.zynkart.rewind.disguise.EntryGate
+import com.zynkart.rewind.disguise.VaultEntryGuard
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.service.VaultAlertNotifier
 import com.zynkart.rewind.ui.components.PopularFolderPreset
@@ -34,6 +36,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -232,6 +235,42 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastBackgroundedAt: Long = 0L
     private var suppressNextAutoLock: Boolean = false
 
+    // ---- Disguise entry gate (survives configuration changes, never process death) ----
+
+    /** True once this session got past the disguise gate (a valid challenge-code token, or entry while not disguised). */
+    var disguiseEntryGranted: Boolean = false
+        private set
+
+    private val _entryGate = MutableStateFlow(EntryGate.Unknown)
+    val entryGate: StateFlow<EntryGate> = _entryGate.asStateFlow()
+
+    /** Live disguise state; null until loaded. A read failure counts as disguised (fail closed). */
+    val isDisguised: StateFlow<Boolean?> = app.disguisePreferences.isEnabledFlow
+        .catch { emit(true) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * Called from onCreate/onNewIntent with the result of consuming the intent's entry token.
+     * A valid token grants the session synchronously; otherwise the disguise state decides.
+     */
+    fun requestEntry(tokenValid: Boolean) {
+        if (tokenValid) disguiseEntryGranted = true
+        if (disguiseEntryGranted) {
+            _entryGate.value = EntryGate.Allowed
+            return
+        }
+        viewModelScope.launch {
+            val disguised = runCatching { app.disguisePreferences.isEnabled() }.getOrDefault(true)
+            // Re-read the grant: another entry may have been granted while this one was loading.
+            if (VaultEntryGuard.allow(disguised, disguiseEntryGranted, tokenValid = false)) {
+                disguiseEntryGranted = true
+                _entryGate.value = EntryGate.Allowed
+            } else {
+                _entryGate.value = EntryGate.Denied
+            }
+        }
+    }
+
     private val _storageStats = MutableStateFlow(VaultStorageStats())
     val storageStats: StateFlow<VaultStorageStats> = _storageStats.asStateFlow()
 
@@ -292,6 +331,9 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun markExternalLauncherStarted() {
         suppressNextAutoLock = true
     }
+
+    /** Whether we just sent the user to another app's screen; read-only, unlike [evaluateLockState]. */
+    fun isExternalLaunchPending(): Boolean = suppressNextAutoLock
 
     fun onAppBackgrounded() {
         lastBackgroundedAt = System.currentTimeMillis()
