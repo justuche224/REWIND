@@ -1,6 +1,7 @@
 package com.zynkart.rewind
 
 import android.app.Application
+import android.util.Log
 import com.zynkart.rewind.data.local.EchoVaultDatabase
 import com.zynkart.rewind.data.prefs.VaultPreferences
 import com.zynkart.rewind.data.repository.VaultRepository
@@ -53,7 +54,10 @@ class EchoVaultApp : Application() {
 
         WorkScheduler.schedulePeriodicCleanup(this)
 
-        appScope.launch { LauncherSwitcher.reconcile(this@EchoVaultApp, disguisePreferences) }
+        appScope.launch {
+            runCatching { LauncherSwitcher.reconcile(this@EchoVaultApp, disguisePreferences) }
+                .onFailure { Log.w("Rewind", "Launcher reconcile failed", it) }
+        }
 
         appScope.launch {
             val hasEnabledFolders = database.dao().getEnabledWatchedFolders().isNotEmpty()
