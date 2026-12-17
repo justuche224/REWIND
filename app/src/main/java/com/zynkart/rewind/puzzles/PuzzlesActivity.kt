@@ -32,6 +32,7 @@ import com.zynkart.rewind.EchoVaultApp
 import com.zynkart.rewind.VaultActivity
 import com.zynkart.rewind.disguise.EXTRA_ENTRY_TOKEN
 import com.zynkart.rewind.disguise.EntryToken
+import com.zynkart.rewind.puzzles.g2048.Game2048Route
 import com.zynkart.rewind.puzzles.mines.Difficulty
 import kotlinx.coroutines.launch
 
@@ -78,8 +79,9 @@ class PuzzlesActivity : ComponentActivity() {
                             onUnlocked = ::openVault,
                             onBack = { route = ROUTE_HOME },
                         )
-                        ROUTE_2048, ROUTE_MINES -> GamePlaceholder(
-                            title = if (route == ROUTE_2048) "2048" else "Minesweeper",
+                        ROUTE_2048 -> Game2048Route(store, haptics, onBack = { route = ROUTE_HOME })
+                        ROUTE_MINES -> GamePlaceholder(
+                            title = "Minesweeper",
                             onBack = { route = ROUTE_HOME },
                         )
                         else -> PuzzlesHome(
