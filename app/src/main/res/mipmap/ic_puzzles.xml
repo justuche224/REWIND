@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Legacy (API 24-25) fallback; API 26+ uses mipmap-anydpi-v26/ic_puzzles.xml.
+     The grid sits in the centre 52% of the canvas, so no extra inset is needed. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_puzzles_background" />
+    <item android:drawable="@drawable/ic_puzzles_foreground" />
+</layer-list>

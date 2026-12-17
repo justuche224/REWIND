@@ -101,7 +101,9 @@ class EchoNotificationListenerService : NotificationListenerService() {
         if (allowAutoSafScan && prefs.alertOnDeleteOrEdit) {
             val latestEvent = result.deletedEvents.lastOrNull() ?: result.editedEvents.lastOrNull()
             if (latestEvent != null) {
-                VaultAlertNotifier.postQuietEventAlert(applicationContext, latestEvent)
+                // A read error must not crash the listener; the disguised alert is the safe default.
+                val disguised = runCatching { app.disguisePreferences.isEnabled() }.getOrDefault(true)
+                VaultAlertNotifier.postQuietEventAlert(applicationContext, latestEvent, disguised)
             }
         }
 

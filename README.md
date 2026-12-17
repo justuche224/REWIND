@@ -4,6 +4,10 @@ Rewind is an Android app that keeps a private copy of your chat notifications, s
 
 Package `com.zynkart.rewind` · Android 7 (API 24) and newer · Kotlin, Jetpack Compose, Room.
 
+## Optional disguise
+
+Rewind can disguise itself as a puzzle game called Puzzles (2048 and Minesweeper). It is off by default and is turned on in Settings. While it is on, the launcher shows Puzzles, and a secret code you choose is the only way into Rewind. Android's own system screens and notifications call the app "Replay" for everyone.
+
 Install page for users: https://labs.zynkart.app/rewind/
 
 ## Build and run

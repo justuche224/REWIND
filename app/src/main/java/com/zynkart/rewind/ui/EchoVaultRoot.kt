@@ -183,7 +183,10 @@ fun EchoVaultRoot(
     viewModel: EchoVaultViewModel,
     biometricAvailable: Boolean,
     onRequestBiometricEnable: (Boolean) -> Unit,
-    onRequestWipeVault: () -> Unit
+    onRequestWipeVault: () -> Unit,
+    onRequestTurnOnDisguise: (String) -> Unit,
+    onRequestChangeDisguiseCode: (String) -> Unit,
+    onRequestTurnOffDisguise: () -> Unit
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -198,6 +201,7 @@ fun EchoVaultRoot(
     val mediaTab by viewModel.mediaTab.collectAsStateWithLifecycle()
     val allMedia by viewModel.allMedia.collectAsStateWithLifecycle()
     val isScanningSaf by viewModel.isScanningSaf.collectAsStateWithLifecycle()
+    val isDisguised by viewModel.isDisguised.collectAsStateWithLifecycle()
     val appSearch by viewModel.appSearchQuery.collectAsStateWithLifecycle()
     val monitoredApps by viewModel.monitoredApps.collectAsStateWithLifecycle()
     val isMonitoredAppsLoading by viewModel.isMonitoredAppsLoading.collectAsStateWithLifecycle()
@@ -348,16 +352,17 @@ fun EchoVaultRoot(
     }
 
     val openNotificationSettings = {
-        viewModel.markExternalLauncherStarted()
-        openSystemNotificationListenerSettings(context)
+        viewModel.openExternalScreen { SystemSetupIntents.openNotificationAccess(context) }
     }
     val openBatterySettings = {
-        viewModel.markExternalLauncherStarted()
-        openSystemBatterySettings(context)
+        viewModel.openExternalScreen { SystemSetupIntents.openBattery(context) }
     }
     val launchFolderPicker: (Uri?) -> Boolean = { initialUri ->
         val opened = runCatching { safFolderLauncher.launch(initialUri) }.isSuccess
-        if (!opened) viewModel.showMessage("This phone can't open the folder picker")
+        if (!opened) {
+            viewModel.clearExternalLaunchPending()
+            viewModel.showMessage("This phone can't open the folder picker")
+        }
         opened
     }
     val pickSafFolder = {
@@ -378,6 +383,7 @@ fun EchoVaultRoot(
         val initialUri = SafFolderPathHelper.buildInitialDocumentUri(preset.preferredRelativePath())
         val opened = runCatching { safFolderLauncher.launch(initialUri) }.isSuccess
         if (!opened) {
+            viewModel.clearExternalLaunchPending()
             pendingFolderStepResult[0] = null
             pendingFolderStep = null
         }
@@ -427,7 +433,7 @@ fun EchoVaultRoot(
             viewModel.markExternalLauncherStarted()
             runCatching {
                 context.startActivity(Intent.createChooser(intent, "Share from Rewind"))
-            }
+            }.onFailure { viewModel.clearExternalLaunchPending() }
         } else {
             viewModel.showMessage("Unable to open file for sharing")
         }
@@ -444,6 +450,7 @@ fun EchoVaultRoot(
                 context.startActivity(Intent.createChooser(intent, "Open with"))
             }.isSuccess
             if (!opened) {
+                viewModel.clearExternalLaunchPending()
                 viewModel.showMessage("No app found to open this file")
             }
         } else {
@@ -892,7 +899,11 @@ fun EchoVaultRoot(
                                 onSelectRetentionDays = viewModel::setRetentionDays,
                                 onRunCleanupNow = viewModel::runCleanupNow,
                                 onClearMediaSource = viewModel::clearMediaSource,
-                                onReplayOnboarding = { isReplayingOnboarding = true }
+                                onReplayOnboarding = { isReplayingOnboarding = true },
+                                isDisguised = isDisguised,
+                                onTurnOnDisguise = onRequestTurnOnDisguise,
+                                onChangeDisguiseCode = onRequestChangeDisguiseCode,
+                                onTurnOffDisguise = onRequestTurnOffDisguise
                             )
                         }
                     }
@@ -1050,12 +1061,13 @@ private fun EmptyDetailPane(totalMessages: Int) {
     }
 }
 
-private fun openSystemNotificationListenerSettings(context: Context) {
-    SystemSetupIntents.openNotificationAccess(context)
-}
-
-private fun openSystemBatterySettings(context: Context) {
-    SystemSetupIntents.openBattery(context)
+/**
+ * Opens another app's screen as one of our own launches (marked first: the leave hint arrives during the
+ * start). If nothing opened, the mark is cleared, so a later Home press can't keep a disguised session alive.
+ */
+internal fun EchoVaultViewModel.openExternalScreen(open: () -> Boolean) {
+    markExternalLauncherStarted()
+    if (!open()) clearExternalLaunchPending()
 }
 
 /**

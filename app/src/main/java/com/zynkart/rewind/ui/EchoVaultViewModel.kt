@@ -18,6 +18,10 @@ import com.zynkart.rewind.data.local.WatchedFolderEntity
 import com.zynkart.rewind.data.prefs.SafScanRules
 import com.zynkart.rewind.data.prefs.VaultSettings
 import com.zynkart.rewind.data.storage.VaultStorageStats
+import com.zynkart.rewind.disguise.DisguiseController
+import com.zynkart.rewind.disguise.EntryGate
+import com.zynkart.rewind.disguise.LauncherSwitcher
+import com.zynkart.rewind.disguise.VaultEntryGuard
 import com.zynkart.rewind.service.EchoNotificationListenerService
 import com.zynkart.rewind.service.VaultAlertNotifier
 import com.zynkart.rewind.ui.components.PopularFolderPreset
@@ -26,6 +30,7 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
 import com.zynkart.rewind.ui.screens.onboarding.flow.FolderStepConnector
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.worker.SafSyncLogic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
@@ -34,6 +39,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -232,6 +239,134 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
     private var lastBackgroundedAt: Long = 0L
     private var suppressNextAutoLock: Boolean = false
 
+    // ---- Disguise entry gate (survives configuration changes, never process death) ----
+
+    /** True once this session got past the disguise gate (a valid challenge-code token, or entry while not disguised). */
+    var disguiseEntryGranted: Boolean = false
+        private set
+
+    private val _entryGate = MutableStateFlow(EntryGate.Unknown)
+    val entryGate: StateFlow<EntryGate> = _entryGate.asStateFlow()
+
+    /** What the entry decision learned: a valid token means disguised; otherwise the value the gate read. */
+    private val _entryDisguisedHint = MutableStateFlow<Boolean?>(null)
+
+    /** Live disguise state; read errors fall back to [disguisedWhenUnreadable] and are retried. */
+    private val storedDisguised: StateFlow<Boolean?> = app.disguisePreferences.isEnabledFlow
+        .retryWhen { _, _ ->
+            emit(disguisedWhenUnreadable())
+            delay(1_000)
+            true
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /**
+     * Disguise state for this session; null only before anything is known.
+     * Callers treat null as disguised (fail closed).
+     */
+    val isDisguised: StateFlow<Boolean?> = combine(storedDisguised, _entryDisguisedHint) { stored, hint ->
+        stored ?: hint
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private var disguisedExemptStopAt: Long = 0L
+
+    /**
+     * Called from onCreate/onNewIntent with the result of consuming the intent's entry token.
+     * A valid token grants the session synchronously; otherwise the disguise state decides.
+     */
+    fun requestEntry(tokenValid: Boolean) {
+        if (tokenValid) {
+            disguiseEntryGranted = true
+            if (_entryDisguisedHint.value == null) _entryDisguisedHint.value = true
+        }
+        if (disguiseEntryGranted) {
+            _entryGate.value = EntryGate.Allowed
+            return
+        }
+        viewModelScope.launch {
+            val disguised = try {
+                app.disguisePreferences.isEnabled()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                disguisedWhenUnreadable()
+            }
+            _entryDisguisedHint.value = disguised
+            // Re-read the grant: another entry may have been granted while this one was loading.
+            if (VaultEntryGuard.allow(disguised, disguiseEntryGranted, tokenValid = false)) {
+                disguiseEntryGranted = true
+                _entryGate.value = EntryGate.Allowed
+            } else {
+                _entryGate.value = EntryGate.Denied
+            }
+        }
+    }
+
+    /**
+     * The stored state can't be read: the enabled Puzzles launcher still counts as disguised, but a user
+     * who never turned the disguise on must not be sent to a game whose code they never set.
+     */
+    private fun disguisedWhenUnreadable(): Boolean = LauncherSwitcher.isPuzzlesLauncherEnabled(app)
+
+    /** A disguised session was stopped but kept alive for an external screen. */
+    fun onDisguisedExemptStop(nowMs: Long) {
+        disguisedExemptStopAt = nowMs
+    }
+
+    /** True (once) if the user returns to a kept-alive disguised session too late; see [VaultEntryGuard]. */
+    fun consumeExpiredDisguisedReturn(nowMs: Long): Boolean {
+        val stoppedAt = disguisedExemptStopAt
+        disguisedExemptStopAt = 0L
+        return VaultEntryGuard.exemptReturnExpired(stoppedAt, nowMs)
+    }
+
+    // ---- Disguise setting (on / off / change code) ----
+
+    private val disguiseController = DisguiseController(app, app.disguisePreferences)
+    private var disguiseChangeInFlight = false
+
+    private val _disguiseTurnedOn = Channel<Unit>(Channel.CONFLATED)
+
+    /** Fires once the disguise is fully on; the activity then opens the game and closes Rewind. */
+    val disguiseTurnedOn: Flow<Unit> = _disguiseTurnedOn.receiveAsFlow()
+
+    fun turnOnDisguise(code: String) = runDisguiseChange("Couldn't turn on the disguise") {
+        disguiseController.turnOn(code)
+        _disguiseTurnedOn.trySend(Unit)
+    }
+
+    fun changeDisguiseCode(code: String) = runDisguiseChange("Couldn't change the code") {
+        disguiseController.changeCode(code)
+        showMessage("Code changed")
+    }
+
+    private val _disguiseTurnedOff = Channel<Unit>(Channel.CONFLATED)
+
+    /** Fires once the disguise is fully off; the activity then restarts Rewind without the game below it. */
+    val disguiseTurnedOff: Flow<Unit> = _disguiseTurnedOff.receiveAsFlow()
+
+    fun turnOffDisguise() = runDisguiseChange("Couldn't turn off the disguise") {
+        disguiseController.turnOff()
+        _disguiseTurnedOff.trySend(Unit)
+    }
+
+    /** One change at a time; the code is never logged or kept past the call. */
+    private fun runDisguiseChange(failureMessage: String, change: suspend () -> Unit) {
+        if (disguiseChangeInFlight) return
+        disguiseChangeInFlight = true
+        viewModelScope.launch {
+            try {
+                change()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage(failureMessage)
+            } finally {
+                disguiseChangeInFlight = false
+            }
+        }
+    }
+
     private val _storageStats = MutableStateFlow(VaultStorageStats())
     val storageStats: StateFlow<VaultStorageStats> = _storageStats.asStateFlow()
 
@@ -291,6 +426,17 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun markExternalLauncherStarted() {
         suppressNextAutoLock = true
+    }
+
+    /** Whether we just sent the user to another app's screen; read-only, unlike [evaluateLockState]. */
+    fun isExternalLaunchPending(): Boolean = suppressNextAutoLock
+
+    /**
+     * Called on every resume (after onStart's [evaluateLockState] has used the flag) and when a launch fails,
+     * so a cancelled chooser or dialog that only paused the activity can't leave the flag set.
+     */
+    fun clearExternalLaunchPending() {
+        suppressNextAutoLock = false
     }
 
     fun onAppBackgrounded() {

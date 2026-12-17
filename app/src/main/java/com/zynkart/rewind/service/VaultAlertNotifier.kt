@@ -11,8 +11,10 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
-import com.zynkart.rewind.MainActivity
+import com.zynkart.rewind.VaultActivity
 import com.zynkart.rewind.R
+import com.zynkart.rewind.disguise.DisguiseAlerts
+import com.zynkart.rewind.puzzles.PuzzlesActivity
 
 object VaultAlertNotifier {
 
@@ -29,11 +31,15 @@ object VaultAlertNotifier {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun postQuietEventAlert(context: Context, event: VaultAlertEvent) {
+    fun postQuietEventAlert(context: Context, event: VaultAlertEvent, disguised: Boolean) {
         if (!hasNotificationPermission(context)) return
+        if (disguised) {
+            postDisguisedAlert(context)
+            return
+        }
         ensureChannel(context)
 
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
+        val launchIntent = Intent(context, VaultActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -65,6 +71,35 @@ object VaultAlertNotifier {
         runCatching {
             val notifId = ((event.conversationId * 31L) + if (event.isDeleted) 1L else 2L).toInt()
             NotificationManagerCompat.from(context).notify(notifId, notification)
+        }
+    }
+
+    /** Reads nothing from the event: the alert must reveal nothing. */
+    private fun postDisguisedAlert(context: Context) {
+        DisguiseAlerts.ensureChannel(context)
+        val launchIntent = Intent(context, PuzzlesActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            DisguiseAlerts.NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val (title, text) = DisguiseAlerts.content(DisguiseAlerts.todaysIndex())
+        val notification = NotificationCompat.Builder(context, DisguiseAlerts.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_puzzles)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        runCatching {
+            NotificationManagerCompat.from(context).notify(DisguiseAlerts.NOTIFICATION_ID, notification)
         }
     }
 

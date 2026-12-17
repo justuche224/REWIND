@@ -119,6 +119,10 @@ fun VaultSettingsScreen(
     onRunCleanupNow: () -> Unit,
     onClearMediaSource: (String, String) -> Unit,
     onReplayOnboarding: () -> Unit,
+    isDisguised: Boolean?,
+    onTurnOnDisguise: (String) -> Unit,
+    onChangeDisguiseCode: (String) -> Unit,
+    onTurnOffDisguise: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var clearConfirmSource by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -241,16 +245,19 @@ fun VaultSettingsScreen(
                     tag = "settings_quiet_alerts_switch"
                 )
 
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
+                // Setup posts a test notification that names Rewind, so it is off while disguised (or unknown).
+                if (isDisguised == false) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp), color = OneUiDivider)
 
-                SettingsActionRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    iconTint = OneUiBlue,
-                    title = stringResource(R.string.settings_replay_onboarding_title),
-                    subtitle = stringResource(R.string.settings_replay_onboarding_subtitle),
-                    tag = "settings_replay_onboarding_row",
-                    onClick = onReplayOnboarding
-                )
+                    SettingsActionRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        iconTint = OneUiBlue,
+                        title = stringResource(R.string.settings_replay_onboarding_title),
+                        subtitle = stringResource(R.string.settings_replay_onboarding_subtitle),
+                        tag = "settings_replay_onboarding_row",
+                        onClick = onReplayOnboarding
+                    )
+                }
             }
         }
 
@@ -408,6 +415,15 @@ fun VaultSettingsScreen(
                     onClick = { showIgnoredDialog = true }
                 )
             }
+        }
+
+        item(key = "card_disguise") {
+            DisguiseSettingsSection(
+                isDisguised = isDisguised,
+                onTurnOn = onTurnOnDisguise,
+                onChangeCode = onChangeDisguiseCode,
+                onTurnOff = onTurnOffDisguise
+            )
         }
 
         item(key = "section_good_to_know") { SectionLabel("Good to know") }

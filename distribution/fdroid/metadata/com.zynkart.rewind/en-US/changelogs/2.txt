@@ -1,0 +1,1 @@
+Rewind now shows as 'Replay' in Android's system settings and notifications. New: an optional disguise as a puzzle game, in Settings.
