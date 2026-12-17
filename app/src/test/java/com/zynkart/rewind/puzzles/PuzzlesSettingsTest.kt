@@ -99,7 +99,10 @@ class PuzzlesSettingsTest {
     @Test fun fieldAcceptsAtMostEightCharacters() {
         show { CodeCheck.Wrong }
         type("123456789012")
-        composeRule.onNodeWithText("12345678").assertIsDisplayed()
+        val text = composeRule.onNode(hasSetTextAction()).fetchSemanticsNode()
+            .config.getOrNull(SemanticsProperties.EditableText)?.text
+        // the field masks its content, so assert on the length
+        assertEquals(8, text?.length)
     }
 
     @Test fun noForbiddenWords() {

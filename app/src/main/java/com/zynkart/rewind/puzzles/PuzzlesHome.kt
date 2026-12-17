@@ -21,10 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 
 internal fun formatBestTime(ms: Long): String {
     val total = ms / 1000
-    return "%d:%02d".format(total / 60, total % 60)
+    return String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
 }
 
 @Composable

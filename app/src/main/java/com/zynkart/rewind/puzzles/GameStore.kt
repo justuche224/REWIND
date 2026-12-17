@@ -65,6 +65,9 @@ class GameStore(context: Context) {
         }
     }
 
+    /** Test hook: wipes every stored value. */
+    internal suspend fun clearAll() { store.edit { it.clear() } }
+
     private fun minesKey(d: Difficulty) = longPreferencesKey("mines_best_${d.name}")
 
     private companion object {

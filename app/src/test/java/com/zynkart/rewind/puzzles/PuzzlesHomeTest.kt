@@ -4,7 +4,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.isRoot
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +37,19 @@ class PuzzlesHomeTest {
         composeRule.onNodeWithText("Minesweeper").assertIsDisplayed()
         composeRule.onNodeWithText("Sudoku").assertDoesNotExist()
         composeRule.onNodeWithText("coming soon", ignoreCase = true).assertDoesNotExist()
+    }
+
+    @Test fun noForbiddenWords() {
+        show(best2048 = 8, easyMs = 5_000)
+        val banned = Regex("rewind|deleted|edited|message|archive|vault", RegexOption.IGNORE_CASE)
+        val texts = composeRule.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().flatMap { collect(it) }
+        assertTrue("found: $texts", texts.isNotEmpty() && texts.none { banned.containsMatchIn(it) })
+    }
+
+    private fun collect(n: SemanticsNode): List<String> {
+        val own = n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty() +
+            n.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+        return own + n.children.flatMap { collect(it) }
     }
 
     @Test fun notPlayedYetWhenNoBest() {

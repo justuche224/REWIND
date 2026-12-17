@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,6 +19,8 @@ import kotlin.random.Random
 @Config(sdk = [36], application = android.app.Application::class)
 class GameStoreTest {
     private fun store() = GameStore(ApplicationProvider.getApplicationContext())
+
+    @Before fun wipe() = runBlocking { store().clearAll() }
 
     @Test fun resetStatsClearsGamesButKeepsHapticsAndTheme() = runBlocking {
         val s = store()

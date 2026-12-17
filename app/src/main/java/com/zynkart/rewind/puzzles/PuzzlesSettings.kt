@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zynkart.rewind.disguise.ChallengeCode
 import com.zynkart.rewind.disguise.CodeCheck
@@ -89,6 +90,7 @@ fun PuzzlesSettings(
     }
 }
 
+@Suppress("DEPRECATION") // SecureTextField has no number-keyboard + Material outlined variant here
 @Composable
 private fun ChallengeCodeSection(
     onSubmitCode: suspend (String) -> CodeCheck,
@@ -134,6 +136,7 @@ private fun ChallengeCodeSection(
                 },
                 label = { Text("Code") },
                 singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
                 isError = error != null,
                 supportingText = error?.let { { Text(it) } },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
