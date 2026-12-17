@@ -18,6 +18,7 @@ import com.zynkart.rewind.data.local.WatchedFolderEntity
 import com.zynkart.rewind.data.prefs.SafScanRules
 import com.zynkart.rewind.data.prefs.VaultSettings
 import com.zynkart.rewind.data.storage.VaultStorageStats
+import com.zynkart.rewind.disguise.DisguiseController
 import com.zynkart.rewind.disguise.EntryGate
 import com.zynkart.rewind.disguise.VaultEntryGuard
 import com.zynkart.rewind.service.EchoNotificationListenerService
@@ -28,6 +29,7 @@ import com.zynkart.rewind.ui.screens.onboarding.flow.MediaConnectResult
 import com.zynkart.rewind.ui.screens.onboarding.flow.FolderStepConnector
 import com.zynkart.rewind.ui.screens.onboarding.flow.OnboardingStep
 import com.zynkart.rewind.worker.SafSyncLogic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
@@ -303,6 +305,48 @@ class EchoVaultViewModel(application: Application) : AndroidViewModel(applicatio
         val stoppedAt = disguisedExemptStopAt
         disguisedExemptStopAt = 0L
         return VaultEntryGuard.exemptReturnExpired(stoppedAt, nowMs)
+    }
+
+    // ---- Disguise setting (on / off / change code) ----
+
+    private val disguiseController = DisguiseController(app, app.disguisePreferences)
+    private var disguiseChangeInFlight = false
+
+    private val _disguiseTurnedOn = Channel<Unit>(Channel.CONFLATED)
+
+    /** Fires once the disguise is fully on; the activity then opens the game and closes Rewind. */
+    val disguiseTurnedOn: Flow<Unit> = _disguiseTurnedOn.receiveAsFlow()
+
+    fun turnOnDisguise(code: String) = runDisguiseChange("Couldn't turn on the disguise") {
+        disguiseController.turnOn(code)
+        _disguiseTurnedOn.trySend(Unit)
+    }
+
+    fun changeDisguiseCode(code: String) = runDisguiseChange("Couldn't change the code") {
+        disguiseController.changeCode(code)
+        showMessage("Code changed")
+    }
+
+    fun turnOffDisguise() = runDisguiseChange("Couldn't turn off the disguise") {
+        disguiseController.turnOff()
+        showMessage("Disguise turned off")
+    }
+
+    /** One change at a time; the code is never logged or kept past the call. */
+    private fun runDisguiseChange(failureMessage: String, change: suspend () -> Unit) {
+        if (disguiseChangeInFlight) return
+        disguiseChangeInFlight = true
+        viewModelScope.launch {
+            try {
+                change()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showMessage(failureMessage)
+            } finally {
+                disguiseChangeInFlight = false
+            }
+        }
     }
 
     private val _storageStats = MutableStateFlow(VaultStorageStats())

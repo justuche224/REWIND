@@ -119,6 +119,10 @@ fun VaultSettingsScreen(
     onRunCleanupNow: () -> Unit,
     onClearMediaSource: (String, String) -> Unit,
     onReplayOnboarding: () -> Unit,
+    isDisguised: Boolean?,
+    onTurnOnDisguise: (String) -> Unit,
+    onChangeDisguiseCode: (String) -> Unit,
+    onTurnOffDisguise: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var clearConfirmSource by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -408,6 +412,15 @@ fun VaultSettingsScreen(
                     onClick = { showIgnoredDialog = true }
                 )
             }
+        }
+
+        item(key = "card_disguise") {
+            DisguiseSettingsSection(
+                isDisguised = isDisguised,
+                onTurnOn = onTurnOnDisguise,
+                onChangeCode = onChangeDisguiseCode,
+                onTurnOff = onTurnOffDisguise
+            )
         }
 
         item(key = "section_good_to_know") { SectionLabel("Good to know") }

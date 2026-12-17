@@ -68,6 +68,9 @@ class VaultActivity : FragmentActivity() {
             viewModel.entryGate.first { it == EntryGate.Denied }
             redirectToPuzzles()
         }
+        lifecycleScope.launch {
+            viewModel.disguiseTurnedOn.collect { openPuzzlesAsTaskRoot() }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -193,6 +196,30 @@ class VaultActivity : FragmentActivity() {
                                 } else {
                                     viewModel.wipeEntireVault()
                                 }
+                            },
+                            onRequestTurnOnDisguise = { code ->
+                                runLockGuarded(
+                                    lockEnabled = settings.biometricLockEnabled && canUseBiometrics,
+                                    title = "Turn On Disguise",
+                                    subtitle = "Confirm your identity to disguise Rewind",
+                                    action = { viewModel.turnOnDisguise(code) }
+                                )
+                            },
+                            onRequestChangeDisguiseCode = { code ->
+                                runLockGuarded(
+                                    lockEnabled = settings.biometricLockEnabled && canUseBiometrics,
+                                    title = "Change Code",
+                                    subtitle = "Confirm your identity to change the code",
+                                    action = { viewModel.changeDisguiseCode(code) }
+                                )
+                            },
+                            onRequestTurnOffDisguise = {
+                                runLockGuarded(
+                                    lockEnabled = settings.biometricLockEnabled && canUseBiometrics,
+                                    title = "Turn Off Disguise",
+                                    subtitle = "Confirm your identity to turn off the disguise",
+                                    action = { viewModel.turnOffDisguise() }
+                                )
                             }
                         )
                     }
@@ -279,6 +306,16 @@ class VaultActivity : FragmentActivity() {
         finish()
     }
 
+    /** After turning the disguise on: the game becomes the task root, so the archive leaves the back stack. */
+    private fun openPuzzlesAsTaskRoot() {
+        if (isFinishing) return
+        startActivity(
+            Intent(this, PuzzlesActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        )
+        finish()
+    }
+
     @Suppress("DEPRECATION") // the label/bitmap constructor is the only one that works on API 24-27
     private fun showPuzzlesTaskDescription(disguised: Boolean) {
         if (disguised) {
@@ -320,6 +357,24 @@ class VaultActivity : FragmentActivity() {
             onFailure = { msg ->
                 promptInFlight = false
                 onFailure(msg)
+            }
+        )
+    }
+
+    /** Runs [action] directly, or behind the biometric prompt when the app lock is on and usable. */
+    private fun runLockGuarded(lockEnabled: Boolean, title: String, subtitle: String, action: () -> Unit) {
+        if (!lockEnabled) {
+            action()
+            return
+        }
+        launchGuardedBiometric(
+            title = title,
+            subtitle = subtitle,
+            onSuccess = action,
+            onFailure = { msg ->
+                if (!msg.isNullOrBlank()) {
+                    viewModel.showMessage(msg)
+                }
             }
         )
     }

@@ -183,7 +183,10 @@ fun EchoVaultRoot(
     viewModel: EchoVaultViewModel,
     biometricAvailable: Boolean,
     onRequestBiometricEnable: (Boolean) -> Unit,
-    onRequestWipeVault: () -> Unit
+    onRequestWipeVault: () -> Unit,
+    onRequestTurnOnDisguise: (String) -> Unit,
+    onRequestChangeDisguiseCode: (String) -> Unit,
+    onRequestTurnOffDisguise: () -> Unit
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -198,6 +201,7 @@ fun EchoVaultRoot(
     val mediaTab by viewModel.mediaTab.collectAsStateWithLifecycle()
     val allMedia by viewModel.allMedia.collectAsStateWithLifecycle()
     val isScanningSaf by viewModel.isScanningSaf.collectAsStateWithLifecycle()
+    val isDisguised by viewModel.isDisguised.collectAsStateWithLifecycle()
     val appSearch by viewModel.appSearchQuery.collectAsStateWithLifecycle()
     val monitoredApps by viewModel.monitoredApps.collectAsStateWithLifecycle()
     val isMonitoredAppsLoading by viewModel.isMonitoredAppsLoading.collectAsStateWithLifecycle()
@@ -897,7 +901,11 @@ fun EchoVaultRoot(
                                 onSelectRetentionDays = viewModel::setRetentionDays,
                                 onRunCleanupNow = viewModel::runCleanupNow,
                                 onClearMediaSource = viewModel::clearMediaSource,
-                                onReplayOnboarding = { isReplayingOnboarding = true }
+                                onReplayOnboarding = { isReplayingOnboarding = true },
+                                isDisguised = isDisguised,
+                                onTurnOnDisguise = onRequestTurnOnDisguise,
+                                onChangeDisguiseCode = onRequestChangeDisguiseCode,
+                                onTurnOffDisguise = onRequestTurnOffDisguise
                             )
                         }
                     }
