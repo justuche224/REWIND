@@ -1,6 +1,7 @@
 package com.zynkart.rewind.puzzles.mines
 
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -137,5 +138,30 @@ class MinesScreenTest {
         val saved = runBlocking { store.savedMines.first()!! }
         assertEquals(CellState.Revealed, saved.states[40])
         assertEquals(CellState.Flagged, saved.states[target])
+    }
+
+    @Test fun clampPanKeepsBottomRowsReachableWhenTheViewShrinks() {
+        val deep = Offset(-40f, -900f)
+        // the content fits the view: no vertical pan at all
+        assertEquals(0f, clampPan(deep, 1f, 400f, 1000f, 1000f).y)
+        // the view shrinks to 800 px: the bottom 200 px must be reachable, and no further
+        assertEquals(-200f, clampPan(deep, 1f, 400f, 800f, 1000f).y)
+        assertEquals(-1200f, clampPan(Offset(0f, -5000f), 2f, 400f, 800f, 1000f).y)
+        assertEquals(-400f, clampPan(Offset(-900f, 0f), 2f, 400f, 800f, 1000f).x)
+    }
+
+    @Test fun clockAdvancesFromItsAnchorAndFreezes() {
+        var t = 1_000L
+        val clock = MinesClock { t }
+        assertEquals(7L, clock.now(7L)) // not started: frozen at the fallback
+        clock.start(2_000)
+        t = 4_500
+        assertEquals(5_500L, clock.now(0L)) // 2000 + (4500 - 1000)
+        clock.freeze()
+        t = 99_000
+        assertEquals(123L, clock.now(123L)) // frozen: the board's own elapsed wins
+        clock.start(4_500)
+        t = 100_000
+        assertEquals(5_500L, clock.now(0L))
     }
 }

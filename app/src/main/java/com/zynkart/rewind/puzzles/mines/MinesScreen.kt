@@ -70,6 +70,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.random.Random
 
 private const val MAX_ZOOM = 4f
@@ -156,15 +157,14 @@ internal fun MinesRoute(
     }
 
     // Save when the app stops, and when leaving the screen, with the clock brought up to date.
-    val latest by rememberUpdatedState(board)
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) latest?.let { persist(live(it)) }
+            if (event == Lifecycle.Event.ON_STOP) board?.let { persist(live(it)) }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            latest?.let { b ->
+            board?.let { b ->
                 val snapshot = live(b)
                 CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { store.saveMines(snapshot) }
             }
@@ -174,9 +174,9 @@ internal fun MinesRoute(
     val b = current ?: return
     MinesScreen(
         board = b,
-        onReveal = { i -> latest?.let { update(it, MinesEngine.reveal(it, i, random)) } },
-        onFlag = { i -> latest?.let { update(it, MinesEngine.toggleFlag(it, i)) } },
-        onChord = { i -> latest?.let { update(it, MinesEngine.chord(it, i)) } },
+        onReveal = { i -> board?.let { update(it, MinesEngine.reveal(it, i, random)) } },
+        onFlag = { i -> board?.let { update(it, MinesEngine.toggleFlag(it, i)) } },
+        onChord = { i -> board?.let { update(it, MinesEngine.chord(it, i)) } },
         onNewGame = ::newGame,
         onBack = onBack,
         haptics = haptics,
@@ -185,7 +185,7 @@ internal fun MinesRoute(
     )
 }
 
-private class MinesClock(private val now: () -> Long) {
+internal class MinesClock(private val now: () -> Long) {
     private var anchorMs = 0L
     private var anchorAt = -1L
 
@@ -219,7 +219,7 @@ fun MinesScreen(
         if (board.status == MinesStatus.Playing) pendingGame = d else onNewGame(d)
     }
 
-    val onCellTap: (Int) -> Unit = { i ->
+    val onCellTap: (Int) -> Unit = remember { { i ->
         val b = currentBoard
         if (b.status == MinesStatus.Ready || b.status == MinesStatus.Playing) {
             when (b.states[i]) {
@@ -228,13 +228,18 @@ fun MinesScreen(
                 CellState.Flagged -> Unit
             }
         }
-    }
-    val onCellLongPress: (Int) -> Unit = { i ->
+    } }
+    val onCellLongPress: (Int) -> Unit = remember { { i ->
         val b = currentBoard
         if (b.status == MinesStatus.Playing && b.states[i] != CellState.Revealed) {
             if (currentHaptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             currentFlag(i)
         }
+    } }
+
+    // Same list instance across clock ticks (withElapsed shares these fields), so ticks skip the grid.
+    val cells = remember(board.states, board.mines, board.adjacent, board.status, board.explodedAt) {
+        List(board.states.size) { CellView(lookOf(board, it), board.adjacent[it]) }
     }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -271,7 +276,7 @@ fun MinesScreen(
             }
 
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                MinesBoardView(board, onCellTap, onCellLongPress)
+                MinesBoardView(board.difficulty, cells, onCellTap, onCellLongPress)
             }
 
             if (board.status == MinesStatus.Won || board.status == MinesStatus.Lost) {
@@ -317,57 +322,74 @@ private fun EndPanel(board: MinesBoard, bestMs: Long?, newBest: Boolean, onAgain
     }
 }
 
-/** Easy and Medium fit the width. Hard is wider than comfortable, so it pans and pinch-zooms. */
+/** Pan bounds for a board of [contentH] px drawn at [s]x inside a [viewW] x [viewH] px view. */
+internal fun clampPan(o: Offset, s: Float, viewW: Float, viewH: Float, contentH: Float) = Offset(
+    o.x.coerceIn(viewW * (1f - s), 0f),
+    o.y.coerceIn(minOf(0f, viewH - contentH * s), 0f),
+)
+
+private data class PanBounds(val viewW: Float, val viewH: Float, val contentH: Float)
+
+/**
+ * Easy and Medium fit the view (width and height). Hard fits the width and pans and pinch-zooms,
+ * so every row can be reached even when the end panel shrinks the view.
+ */
 @Composable
-private fun MinesBoardView(board: MinesBoard, onTap: (Int) -> Unit, onLongPress: (Int) -> Unit) {
-    val d = board.difficulty
+private fun MinesBoardView(
+    d: Difficulty,
+    cells: List<CellView>,
+    onTap: (Int) -> Unit,
+    onLongPress: (Int) -> Unit,
+) {
     val zoomable = d == Difficulty.Hard
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("minesBoard")) {
-        val cell = maxWidth / d.cols
+        val cell = if (zoomable) maxWidth / d.cols else minOf(maxWidth / d.cols, maxHeight / d.rows)
         val density = LocalDensity.current
-        val viewW = with(density) { maxWidth.toPx() }
-        val viewH = with(density) { maxHeight.toPx() }
-        val contentH = with(density) { (cell * d.rows).toPx() }
+        val bounds = PanBounds(
+            viewW = with(density) { maxWidth.toPx() },
+            viewH = with(density) { maxHeight.toPx() },
+            contentH = with(density) { (cell * d.rows).toPx() },
+        )
+        val currentBounds by rememberUpdatedState(bounds)
         var scale by remember(d) { mutableStateOf(1f) }
         var offset by remember(d) { mutableStateOf(Offset.Zero) }
 
-        fun clamp(o: Offset, s: Float) = Offset(
-            o.x.coerceIn(viewW * (1f - s), 0f),
-            o.y.coerceIn(minOf(0f, viewH - contentH * s), 0f),
-        )
+        // The view can shrink (end panel, rotation); pull the board back inside the new bounds.
+        LaunchedEffect(bounds) {
+            offset = clampPan(offset, scale, bounds.viewW, bounds.viewH, bounds.contentH)
+        }
 
         val gesture = if (zoomable) {
             Modifier.pointerInput(d) {
                 detectTransformGestures { centroid, pan, zoom, _ ->
+                    val b = currentBounds
                     val s = (scale * zoom).coerceIn(1f, MAX_ZOOM)
                     val moved = centroid - (centroid - offset) * (s / scale) + pan
                     scale = s
-                    offset = clamp(moved, s)
+                    offset = clampPan(moved, s, b.viewW, b.viewH, b.contentH)
                 }
             }
         } else Modifier
 
         Box(
-            Modifier
-                .fillMaxSize()
-                .then(gesture),
+            Modifier.fillMaxSize().then(gesture),
+            contentAlignment = Alignment.TopCenter,
         ) {
             Box(
-                Modifier
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = scale
-                        scaleY = scale
-                        translationX = offset.x
-                        translationY = offset.y
-                    },
+                Modifier.graphicsLayer {
+                    transformOrigin = TransformOrigin(0f, 0f)
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
             ) {
                 Column {
                     for (r in 0 until d.rows) {
                         Row {
                             for (c in 0 until d.cols) {
                                 val i = r * d.cols + c
-                                Cell(board, i, cell, onTap, onLongPress)
+                                Cell(cells[i], i, cell, onTap, onLongPress)
                             }
                         }
                     }
@@ -377,9 +399,11 @@ private fun MinesBoardView(board: MinesBoard, onTap: (Int) -> Unit, onLongPress:
     }
 }
 
-private enum class Look { Hidden, Flag, WrongFlag, Number, Empty, Mine, Exploded }
+internal data class CellView(val look: Look, val number: Int)
 
-private fun lookOf(b: MinesBoard, i: Int): Look {
+internal enum class Look { Hidden, Flag, WrongFlag, Number, Empty, Mine, Exploded }
+
+internal fun lookOf(b: MinesBoard, i: Int): Look {
     val over = b.status == MinesStatus.Lost
     val isMine = i in b.mines
     return when (b.states[i]) {
@@ -399,9 +423,9 @@ private fun lookOf(b: MinesBoard, i: Int): Look {
 }
 
 @Composable
-private fun Cell(b: MinesBoard, i: Int, size: Dp, onTap: (Int) -> Unit, onLongPress: (Int) -> Unit) {
+private fun Cell(view: CellView, i: Int, size: Dp, onTap: (Int) -> Unit, onLongPress: (Int) -> Unit) {
     val scheme = MaterialTheme.colorScheme
-    val look = lookOf(b, i)
+    val look = view.look
     val hiddenLike = look == Look.Hidden || look == Look.Flag || look == Look.WrongFlag
     val fill = when {
         look == Look.Exploded -> scheme.error.copy(alpha = 0.35f)
@@ -412,7 +436,7 @@ private fun Cell(b: MinesBoard, i: Int, size: Dp, onTap: (Int) -> Unit, onLongPr
         Look.Hidden -> "Hidden"
         Look.Flag -> "Flagged"
         Look.WrongFlag -> "Wrong flag"
-        Look.Number -> b.adjacent[i].toString()
+        Look.Number -> view.number.toString()
         Look.Empty -> "Empty"
         Look.Mine -> "Mine"
         Look.Exploded -> "Exploded mine"
@@ -420,19 +444,19 @@ private fun Cell(b: MinesBoard, i: Int, size: Dp, onTap: (Int) -> Unit, onLongPr
     Box(
         Modifier
             .size(size)
-            .padding(1.dp)
-            .background(fill, RoundedCornerShape(size * 0.18f))
             .testTag("cell_$i")
             .semantics(mergeDescendants = true) { contentDescription = description }
             .pointerInput(i) {
                 detectTapGestures(onTap = { onTap(i) }, onLongPress = { onLongPress(i) })
-            },
+            }
+            .padding(1.dp)
+            .background(fill, RoundedCornerShape(size * 0.18f)),
         contentAlignment = Alignment.Center,
     ) {
         when (look) {
             Look.Number -> Text(
-                b.adjacent[i].toString(),
-                color = numberColor(b.adjacent[i]),
+                view.number.toString(),
+                color = numberColor(view.number),
                 fontWeight = FontWeight.Bold,
                 fontSize = (size.value * 0.58f).sp,
                 maxLines = 1,
@@ -485,5 +509,5 @@ private fun DrawScope.drawMine(color: Color, s: Float) {
 
 internal fun formatTime(ms: Long): String {
     val total = ms / 1000
-    return "%d:%02d".format(total / 60, total % 60)
+    return String.format(Locale.ROOT, "%d:%02d", total / 60, total % 60)
 }
