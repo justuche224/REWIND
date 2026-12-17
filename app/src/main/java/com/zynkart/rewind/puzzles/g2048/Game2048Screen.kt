@@ -1,11 +1,15 @@
 package com.zynkart.rewind.puzzles.g2048
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -27,11 +31,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +60,7 @@ import com.zynkart.rewind.puzzles.GameStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.ln
 import kotlin.random.Random
 
@@ -60,10 +70,14 @@ private const val POP_MS = 120
 
 /** Loads the saved game (or starts one), saves after every change, and hosts [Game2048Screen]. */
 @Composable
-internal fun Game2048Route(store: GameStore, haptics: Boolean, onBack: () -> Unit) {
+internal fun Game2048Route(
+    store: GameStore,
+    haptics: Boolean,
+    onBack: () -> Unit,
+    random: Random = Random.Default,
+) {
     var state by remember { mutableStateOf<Game2048State?>(null) }
     val scope = rememberCoroutineScope()
-    val random = remember { Random.Default }
 
     LaunchedEffect(Unit) {
         state = store.saved2048.first() ?: Game2048.newGame(store.best2048.first(), random)
@@ -71,7 +85,8 @@ internal fun Game2048Route(store: GameStore, haptics: Boolean, onBack: () -> Uni
 
     fun update(next: Game2048State) {
         state = next
-        scope.launch { store.save2048(next) }
+        // NonCancellable so leaving the screen right after a move cannot drop the save
+        scope.launch(NonCancellable) { store.save2048(next) }
     }
 
     val current = state ?: return
@@ -104,13 +119,18 @@ fun Game2048Screen(
 
     var lastScore by remember { mutableStateOf(state.score) }
     LaunchedEffect(state.score) {
-        if (haptics && state.score > lastScore) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (haptics && state.score > lastScore) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         lastScore = state.score
     }
 
+    val layer = remember { TileLayer(state) }
+    LaunchedEffect(state) { layer.onState(state) }
+    val thresholdPx = with(LocalDensity.current) { SwipeThreshold.toPx() }
+    val currentOnMove by rememberUpdatedState(onMove)
+
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         Column(
-            Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 16.dp),
+            Modifier.align(Alignment.TopCenter).widthIn(max = 480.dp).fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -126,7 +146,34 @@ fun Game2048Screen(
                 OutlinedButton(onClick = onUndo, enabled = state.undo != null) { Text("Undo") }
                 Button(onClick = { if (state.score > 0) confirmNew = true else onNewGame() }) { Text("New game") }
             }
-            Board(state, onMove)
+            // The whole area below the header takes swipes, not just the board.
+            Box(
+                Modifier.weight(1f).fillMaxWidth().pointerInput(thresholdPx) {
+                    var dx = 0f
+                    var dy = 0f
+                    var fired = false
+                    detectDragGestures(
+                        onDragStart = { dx = 0f; dy = 0f; fired = false },
+                    ) { change, drag ->
+                        change.consume()
+                        if (fired) return@detectDragGestures
+                        dx += drag.x
+                        dy += drag.y
+                        if (maxOf(abs(dx), abs(dy)) >= thresholdPx) {
+                            fired = true
+                            val dir = if (abs(dx) >= abs(dy)) {
+                                if (dx > 0) Direction.Right else Direction.Left
+                            } else {
+                                if (dy > 0) Direction.Down else Direction.Up
+                            }
+                            layer.lastDir = dir
+                            currentOnMove(dir)
+                        }
+                    }
+                },
+            ) {
+                Board(layer)
+            }
         }
 
         if (state.won && !state.keepPlaying) {
@@ -134,9 +181,10 @@ fun Game2048Screen(
                 title = "You made 2048!",
                 primary = "Keep going" to onKeepPlaying,
                 secondary = "New game" to onNewGame,
+                onBack = onBack,
             )
         } else if (state.isOver) {
-            Overlay(title = "No moves left", primary = "Try again" to onNewGame)
+            Overlay(title = "No moves left", primary = "Try again" to onNewGame, onBack = onBack)
         }
     }
 
@@ -163,80 +211,131 @@ private fun ScoreBox(label: String, value: Int) {
     }
 }
 
+private enum class Pop { None, Merge, Spawn }
+
+private class TileUi(val id: Int, val value: Int, val index: Int, val pop: Pop = Pop.None)
+
+/**
+ * Tiles with stable ids, so a move can slide them to their new cells before merged and spawned
+ * tiles appear. Only a real swipe animates; undo, new game and restore just redraw.
+ */
+private class TileLayer(initial: Game2048State) {
+    var tiles by mutableStateOf<List<TileUi>>(emptyList())
+    var lastDir: Direction? = null
+    private var nextId = 0
+    private var shown: Game2048State = initial
+    private var pendingFinal: List<TileUi>? = null
+
+    init { tiles = fresh(initial.cells) }
+
+    private fun fresh(cells: List<Int>) =
+        cells.mapIndexedNotNull { i, v -> if (v == 0) null else TileUi(nextId++, v, i) }
+
+    suspend fun onState(state: Game2048State) {
+        pendingFinal?.let { tiles = it; pendingFinal = null } // a new move cut the last slide short
+        val prev = shown
+        if (prev === state) return
+        shown = state
+        val dir = lastDir
+        lastDir = null
+        val isMove = dir != null && state.undo?.cells == prev.cells && state.cells != prev.cells
+        val plan = if (isMove) plan(prev, state, dir!!) else null
+        if (plan == null) {
+            tiles = fresh(state.cells)
+            return
+        }
+        tiles = plan.first
+        pendingFinal = plan.second
+        delay(POP_MS.toLong())
+        tiles = plan.second
+        pendingFinal = null
+    }
+
+    /** Returns (tiles mid-slide, tiles after merge and spawn), or null when the layout can't be explained. */
+    private fun plan(prev: Game2048State, next: Game2048State, dir: Direction): Pair<List<TileUi>, List<TileUi>>? {
+        val byIndex = tiles.associateBy { it.index }
+        if (byIndex.size != tiles.size || byIndex.keys != prev.cells.indices.filter { prev.cells[it] != 0 }.toSet()) {
+            return null
+        }
+        val moves = Game2048.trace(prev.cells, dir)
+        val sliding = moves.map { m -> byIndex[m.from]!!.let { TileUi(it.id, it.value, m.to) } }
+        val final = mutableListOf<TileUi>()
+        for ((dest, group) in moves.groupBy { it.to }) {
+            val first = byIndex[group[0].from]!!
+            final += if (group.size == 2 && group[0].merged) {
+                TileUi(nextId++, first.value * 2, dest, Pop.Merge)
+            } else {
+                TileUi(first.id, first.value, dest)
+            }
+        }
+        val placed = final.associate { it.index to it.value }
+        val spawned = next.cells.indices.filter { next.cells[it] != 0 && it !in placed }
+        if (spawned.size != 1) return null
+        if (placed.any { (i, v) -> next.cells[i] != v }) return null
+        final += TileUi(nextId++, next.cells[spawned[0]], spawned[0], Pop.Spawn)
+        return sliding to final
+    }
+}
+
 @Composable
-private fun Board(state: Game2048State, onMove: (Direction) -> Unit) {
-    val thresholdPx = with(LocalDensity.current) { SwipeThreshold.toPx() }
+private fun Board(layer: TileLayer) {
     val gap = 8.dp
-    Column(
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .aspectRatio(1f)
             .testTag("board2048")
             .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .pointerInput(thresholdPx) {
-                var dx = 0f
-                var dy = 0f
-                detectDragGestures(
-                    onDragStart = { dx = 0f; dy = 0f },
-                    onDragEnd = {
-                        val dir = when {
-                            maxOf(abs(dx), abs(dy)) < thresholdPx -> null
-                            abs(dx) >= abs(dy) -> if (dx > 0) Direction.Right else Direction.Left
-                            else -> if (dy > 0) Direction.Down else Direction.Up
-                        }
-                        if (dir != null) onMove(dir)
-                    },
-                ) { change, drag ->
-                    change.consume()
-                    dx += drag.x
-                    dy += drag.y
-                }
-            }
-            .padding(gap),
-        verticalArrangement = Arrangement.spacedBy(gap),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        for (r in 0 until GRID) {
-            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for (c in 0 until GRID) {
-                    Tile(state.cells[r * GRID + c], Modifier.weight(1f))
-                }
-            }
+        val cell = (maxWidth - gap * (GRID + 1)) / GRID
+        val cellPx = with(LocalDensity.current) { cell.toPx() }
+        val gapPx = with(LocalDensity.current) { gap.toPx() }
+        for (i in 0 until GRID * GRID) {
+            Box(
+                Modifier
+                    .offset { IntOffset((gapPx + (i % GRID) * (cellPx + gapPx)).roundToInt(), (gapPx + (i / GRID) * (cellPx + gapPx)).roundToInt()) }
+                    .size(cell)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(tileColor(0)),
+            )
+        }
+        for (tile in layer.tiles) {
+            key(tile.id) { Tile(tile, cell, cellPx, gapPx) }
         }
     }
 }
 
 @Composable
-private fun Tile(value: Int, modifier: Modifier) {
-    val scale = remember { Animatable(1f) }
-    var previous by remember { mutableStateOf(value) }
-    LaunchedEffect(value) {
-        // pop on merge or spawn: the cell now holds a value it did not hold before
-        if (value != 0 && value != previous) {
-            scale.snapTo(0.82f)
-            scale.animateTo(1f, tween(POP_MS))
-        }
-        previous = value
+private fun Tile(tile: TileUi, size: androidx.compose.ui.unit.Dp, cellPx: Float, gapPx: Float) {
+    val x by animateFloatAsState(tile.index % GRID * (cellPx + gapPx), tween(POP_MS), label = "x")
+    val y by animateFloatAsState(tile.index / GRID * (cellPx + gapPx), tween(POP_MS), label = "y")
+    val scale = remember { Animatable(if (tile.pop == Pop.None) 1f else 0.6f) }
+    LaunchedEffect(Unit) {
+        if (tile.pop != Pop.None) scale.animateTo(1f, tween(POP_MS))
     }
+    val value = tile.value
     Box(
-        modifier.fillMaxSize().scale(scale.value).clip(MaterialTheme.shapes.small)
+        Modifier
+            .offset { IntOffset((gapPx + x).roundToInt(), (gapPx + y).roundToInt()) }
+            .size(size)
+            .scale(scale.value)
+            .clip(MaterialTheme.shapes.small)
             .background(tileColor(value)),
         contentAlignment = Alignment.Center,
     ) {
-        if (value != 0) {
-            Text(
-                value.toString(),
-                color = if (value <= 4) MaterialTheme.colorScheme.onSurface else Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = when {
-                    value < 100 -> 32.sp
-                    value < 1000 -> 26.sp
-                    else -> 20.sp
-                },
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-            )
-        }
+        Text(
+            value.toString(),
+            color = if (value <= 4) MaterialTheme.colorScheme.onSurface else Color.White,
+            fontWeight = FontWeight.Bold,
+            fontSize = when {
+                value < 100 -> 32.sp
+                value < 1000 -> 26.sp
+                else -> 20.sp
+            },
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
     }
 }
 
@@ -255,6 +354,7 @@ private fun Overlay(
     title: String,
     primary: Pair<String, () -> Unit>,
     secondary: Pair<String, () -> Unit>? = null,
+    onBack: () -> Unit,
 ) {
     Box(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background.copy(alpha = 0.88f))
@@ -267,6 +367,7 @@ private fun Overlay(
                 Button(onClick = primary.second) { Text(primary.first) }
                 secondary?.let { OutlinedButton(onClick = it.second) { Text(it.first) } }
             }
+            TextButton(onClick = onBack) { Text("Back") }
         }
     }
 }

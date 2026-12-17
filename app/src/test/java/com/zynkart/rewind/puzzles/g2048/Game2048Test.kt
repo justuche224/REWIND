@@ -115,4 +115,25 @@ class Game2048Test {
         assertNull(Game2048.decode("garbage"))
         assertNull(Game2048.decode(""))
     }
+
+    @Test fun traceMarksMergesInAFullRow() {
+        val cells = listOf(2,2,2,2, 0,0,0,0, 0,0,0,0, 0,0,0,0)
+        assertEquals(
+            listOf(TileMove(0, 0, true), TileMove(1, 0, true), TileMove(2, 1, true), TileMove(3, 1, true)),
+            Game2048.trace(cells, Direction.Left),
+        )
+    }
+
+    @Test fun traceSlidesAcrossGapAndMerges() {
+        val cells = listOf(2,0,0,2, 0,0,0,0, 0,0,0,0, 0,0,0,0)
+        assertEquals(
+            listOf(TileMove(0, 0, true), TileMove(3, 0, true)),
+            Game2048.trace(cells, Direction.Left),
+        )
+    }
+
+    @Test fun traceUsesBoardIndicesForVerticalMoves() {
+        val cells = listOf(0,0,0,0, 0,0,0,0, 0,4,0,0, 0,0,0,0)
+        assertEquals(listOf(TileMove(9, 1, false)), Game2048.trace(cells, Direction.Up))
+    }
 }

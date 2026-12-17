@@ -25,6 +25,9 @@ data class Game2048State(
         }
 }
 
+/** One tile's journey in a swipe: board index [from] to [to]; [merged] when it joins another tile. */
+internal data class TileMove(val from: Int, val to: Int, val merged: Boolean)
+
 private const val SIZE = 4
 private const val FIELDS_PER_STATE = SIZE * SIZE + 4
 
@@ -103,21 +106,39 @@ object Game2048 {
         }
     }
 
-    private fun slideAndMerge(line: List<Int>): Pair<List<Int>, Int> {
-        val tiles = line.filter { it != 0 }
+    /** Where each tile of [cells] goes when swiped [dir]; tiles that merge share a destination. */
+    internal fun trace(cells: List<Int>, dir: Direction): List<TileMove> =
+        lines(dir).flatMap { line ->
+            slide(line.map { cells[it] }).moves.map { TileMove(line[it.from], line[it.to], it.merged) }
+        }
+
+    private class Slid(val values: List<Int>, val gained: Int, val moves: List<TileMove>)
+
+    private fun slideAndMerge(line: List<Int>): Pair<List<Int>, Int> = slide(line).let { it.values to it.gained }
+
+    /** Moves are by position within [line]; empty slots produce no move. */
+    private fun slide(line: List<Int>): Slid {
         val out = mutableListOf<Int>()
+        val moves = mutableListOf<TileMove>()
         var gained = 0
+        val sources = line.indices.filter { line[it] != 0 }
         var i = 0
-        while (i < tiles.size) {
-            if (i + 1 < tiles.size && tiles[i] == tiles[i + 1]) {
-                val v = tiles[i] * 2
-                out += v; gained += v; i += 2
+        while (i < sources.size) {
+            val dest = out.size
+            if (i + 1 < sources.size && line[sources[i]] == line[sources[i + 1]]) {
+                val v = line[sources[i]] * 2
+                out += v; gained += v
+                moves += TileMove(sources[i], dest, true)
+                moves += TileMove(sources[i + 1], dest, true)
+                i += 2
             } else {
-                out += tiles[i]; i++
+                out += line[sources[i]]
+                moves += TileMove(sources[i], dest, false)
+                i++
             }
         }
         while (out.size < SIZE) out += 0
-        return out to gained
+        return Slid(out, gained, moves)
     }
 
     private fun spawn(cells: List<Int>, random: Random): List<Int> {
