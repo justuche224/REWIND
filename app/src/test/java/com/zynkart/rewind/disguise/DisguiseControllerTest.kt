@@ -91,6 +91,22 @@ class DisguiseControllerTest {
         assertFalse(LauncherSwitcher.isPuzzlesLauncherEnabled(ctx))
     }
 
+    @Test fun failedTurnOnRollsBackCodeAndLauncher() = runBlocking {
+        // The launcher switch half-happens, then fails.
+        val failing = DisguiseController(ctx, prefs) { c, disguised ->
+            LauncherSwitcher.apply(c, disguised)
+            if (disguised) throw IllegalStateException("launcher refused")
+        }
+
+        val result = runCatching { failing.turnOn("2580") }
+
+        assertTrue(result.exceptionOrNull() is IllegalStateException)
+        assertFalse(prefs.isEnabled())
+        assertFalse(LauncherSwitcher.isPuzzlesLauncherEnabled(ctx))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, state(rewind))
+        assertNull(nm.getNotificationChannel(DisguiseAlerts.CHANNEL_ID))
+    }
+
     @Test fun turnOffRestoresEverythingAndForgetsCode() = runBlocking {
         controller.turnOn("2580")
 

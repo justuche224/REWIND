@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
+import androidx.annotation.VisibleForTesting
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.zynkart.rewind.disguise.EXTRA_ENTRY_TOKEN
@@ -46,6 +48,20 @@ class VaultActivity : FragmentActivity() {
     private val viewModel: EchoVaultViewModel by viewModels()
     private var promptInFlight: Boolean = false
     private var unlockPromptInFlight: Boolean = false
+    // A lock-guarded action's prompt (turn off disguise, change code, wipe): same exemption as the unlock prompt.
+    private var guardedPromptInFlight: Boolean = false
+
+    /** Shows the prompt for lock-guarded actions; replaced in tests. */
+    @VisibleForTesting
+    internal var guardedAuthenticator: (
+        activity: FragmentActivity,
+        title: String,
+        subtitle: String,
+        onSuccess: () -> Unit,
+        onFailure: (String?) -> Unit
+    ) -> Unit = { activity, title, subtitle, onSuccess, onFailure ->
+        BiometricLockHelper.authenticate(activity, title, subtitle, onSuccess, onFailure)
+    }
     private var puzzlesTaskDescriptionShown: Boolean = false
     private var userLeft: Boolean = false
     private var biometricAvailable by mutableStateOf(false)
@@ -261,21 +277,23 @@ class VaultActivity : FragmentActivity() {
 
     /**
      * Home / recents switch. Android also sends this hint when we start an activity ourselves (no
-     * FLAG_ACTIVITY_NO_USER_ACTION), so ignore it while one of our launches or the unlock prompt is in flight:
+     * FLAG_ACTIVITY_NO_USER_ACTION), so ignore it while one of our launches or our own prompt is in flight:
      * those are the exemptions, and onResume / failed launches clear them for a real Home press later.
      */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (!viewModel.isExternalLaunchPending() && !unlockPromptInFlight) userLeft = true
+        if (!viewModel.isExternalLaunchPending() && !ownPromptInFlight()) userLeft = true
     }
 
     override fun onStop() {
         super.onStop()
-        // Below API 30 the PIN/pattern fallback of the unlock prompt is a separate activity that stops this one;
-        // finishing then would lose the result. The archive stays hidden behind the lock overlay meanwhile.
-        val credentialScreenOpen = unlockPromptInFlight && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
+        // Below API 30 the PIN/pattern fallback of our prompts is a separate activity that stops this one;
+        // finishing then would lose the result. The archive stays hidden behind the lock overlay meanwhile
+        // (unlock prompt) or behind the system credential screen (guarded actions).
+        val credentialScreenOpen = ownPromptInFlight() && Build.VERSION.SDK_INT < Build.VERSION_CODES.R
         promptInFlight = false
         unlockPromptInFlight = false
+        guardedPromptInFlight = false
         if (!isChangingConfigurations) {
             viewModel.onAppBackgrounded()
         }
@@ -306,14 +324,22 @@ class VaultActivity : FragmentActivity() {
         finish()
     }
 
-    /** After turning the disguise on: the game becomes the task root, so the archive leaves the back stack. */
+    /**
+     * After turning the disguise on: the game becomes the task root, so the archive leaves the back stack.
+     * In the background a start may be blocked silently, so there we only drop the task (and its Rewind
+     * thumbnail); the launcher already opens the game.
+     */
     private fun openPuzzlesAsTaskRoot() {
         if (isFinishing) return
-        startActivity(
-            Intent(this, PuzzlesActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        )
-        finish()
+        val foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val started = foreground && runCatching {
+            startActivity(
+                Intent(this, PuzzlesActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            )
+        }.isSuccess
+        // After a successful CLEAR_TASK start the task belongs to the game: only finish this activity.
+        if (started) finish() else finishAndRemoveTask()
     }
 
     @Suppress("DEPRECATION") // the label/bitmap constructor is the only one that works on API 24-27
@@ -338,7 +364,10 @@ class VaultActivity : FragmentActivity() {
         }
     }
 
-    private fun launchGuardedBiometric(
+    private fun ownPromptInFlight(): Boolean = unlockPromptInFlight || guardedPromptInFlight
+
+    @VisibleForTesting
+    internal fun launchGuardedBiometric(
         title: String,
         subtitle: String,
         onSuccess: () -> Unit,
@@ -346,19 +375,33 @@ class VaultActivity : FragmentActivity() {
     ) {
         if (promptInFlight) return
         promptInFlight = true
-        BiometricLockHelper.authenticate(
-            activity = this,
-            title = title,
-            subtitle = subtitle,
-            onSuccess = {
-                promptInFlight = false
-                onSuccess()
-            },
-            onFailure = { msg ->
-                promptInFlight = false
-                onFailure(msg)
-            }
-        )
+        guardedPromptInFlight = true
+        // Every outcome (success, failure, cancel, error, a launch that throws) clears both flags.
+        var settled = false
+        val clear = {
+            settled = true
+            promptInFlight = false
+            guardedPromptInFlight = false
+        }
+        try {
+            guardedAuthenticator(
+                this,
+                title,
+                subtitle,
+                {
+                    clear()
+                    onSuccess()
+                },
+                { msg ->
+                    clear()
+                    onFailure(msg)
+                }
+            )
+        } catch (e: Exception) {
+            if (settled) throw e // thrown by a callback, not by the launch
+            clear()
+            onFailure(e.localizedMessage)
+        }
     }
 
     /** Runs [action] directly, or behind the biometric prompt when the app lock is on and usable. */

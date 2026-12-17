@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -183,15 +184,16 @@ private fun RowIcon(icon: ImageVector, tint: Color) {
 
 /**
  * Step 1 "Choose a code", step 2 "Enter it again", and (turning on only) step 3, which shows the code.
- * The in-progress code lives only in this dialog's saved state and is dropped when it closes.
+ * The in-progress code lives only in this dialog's memory and is dropped when it closes.
  */
 @Composable
 private fun CodeSetupDialog(flow: CodeFlow, onDone: (String) -> Unit, onDismiss: () -> Unit) {
-    var step by rememberSaveable { mutableIntStateOf(1) }
-    var code by rememberSaveable { mutableStateOf("") }
-    var repeat by rememberSaveable { mutableStateOf("") }
-    var mismatch by rememberSaveable { mutableStateOf(false) }
-    var saved by rememberSaveable { mutableStateOf(false) }
+    // Plain remember: the code never enters the saved-state Bundle. Rotation restarts the dialog at step 1.
+    var step by remember { mutableIntStateOf(1) }
+    var code by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    var mismatch by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
 
     val title = when (step) {
         1 -> "Choose a code"
