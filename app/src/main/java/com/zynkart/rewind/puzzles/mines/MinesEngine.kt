@@ -147,7 +147,7 @@ object MinesEngine {
         return b.copy(states = states, status = if (won) MinesStatus.Won else MinesStatus.Playing)
     }
 
-    private fun adjacency(d: Difficulty, mines: Set<Int>): List<Int> =
+    internal fun adjacency(d: Difficulty, mines: Set<Int>): List<Int> =
         List(d.rows * d.cols) { i -> neighbours(d, i).count { it in mines } }
 
     private fun neighbours(d: Difficulty, i: Int): List<Int> {
@@ -164,18 +164,8 @@ object MinesEngine {
     }
 }
 
-/** Test hook: a Playing board with fixed mines. */
+/** Test hook: a Playing board with fixed mines, built with the engine's own adjacency. */
 internal fun boardWithMines(d: Difficulty, mines: Set<Int>): MinesBoard {
     val n = d.rows * d.cols
-    val adj = List(n) { i ->
-        val r = i / d.cols; val c = i % d.cols
-        var k = 0
-        for (dr in -1..1) for (dc in -1..1) {
-            if (dr == 0 && dc == 0) continue
-            val nr = r + dr; val nc = c + dc
-            if (nr in 0 until d.rows && nc in 0 until d.cols && nr * d.cols + nc in mines) k++
-        }
-        k
-    }
-    return MinesBoard(d, mines, adj, List(n) { CellState.Hidden }, MinesStatus.Playing, 0L, null)
+    return MinesBoard(d, mines, MinesEngine.adjacency(d, mines), List(n) { CellState.Hidden }, MinesStatus.Playing, 0L, null)
 }

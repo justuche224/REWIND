@@ -94,6 +94,25 @@ class MinesEngineTest {
         assertEquals(9, MinesEngine.toggleFlag(b, 3).flagsLeft)
     }
 
+    @Test fun floodDoesNotRevealFlaggedCells() {
+        var b = boardWithMines(Difficulty.Easy, setOf(80))
+        b = MinesEngine.toggleFlag(b, 10)
+        b = MinesEngine.reveal(b, 0, Random(1))
+        assertEquals(CellState.Flagged, b.states[10])
+        assertEquals(CellState.Revealed, b.states[1])
+    }
+
+    @Test fun flagAndChordOnReadyBoardAreNoOps() {
+        val b = MinesEngine.newBoard(Difficulty.Easy)
+        assertSame(b, MinesEngine.toggleFlag(b, 3))
+        assertSame(b, MinesEngine.chord(b, 3))
+    }
+
+    @Test fun chordOnLostBoardIsNoOp() {
+        val lost = MinesEngine.reveal(boardWithMines(Difficulty.Easy, setOf(5)), 5, Random(1))
+        assertSame(lost, MinesEngine.chord(lost, 4))
+    }
+
     @Test fun encodeDecodeRoundTrip() {
         var b = MinesEngine.reveal(MinesEngine.newBoard(Difficulty.Medium), 100, Random(7))
         b = MinesEngine.toggleFlag(b, 0)
